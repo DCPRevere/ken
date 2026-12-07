@@ -474,3 +474,22 @@ fn watch_runs_the_command() {
     let (ok, out) = ken(&["watch", "examples/sally_anne.ken", "-q", "--runs", "1"]);
     assert!(ok && out.contains("ken watch: check examples/sally_anne.ken -q") && out.contains("expectation(s) hold"), "{}", out);
 }
+
+/// The guide's story must stay a story that checks.
+#[test]
+fn guide_story_checks() {
+    let (ok, guide) = ken(&["guide"]);
+    assert!(ok && guide.contains("ken check FILE"), "{}", guide);
+    let story: String = guide
+        .split("```ken\n")
+        .nth(1)
+        .and_then(|s| s.split("\n```").next())
+        .expect("a ```ken block in the guide")
+        .to_string();
+    let f = scratch("guide").join("guide.ken");
+    std::fs::write(&f, story).unwrap();
+    let (ok, out) = ken(&["check", f.to_str().unwrap()]);
+    assert!(ok && out.contains(" 0 failed; 0 error(s), 0 warning(s)"), "{}", out);
+    let (ok, spec) = ken(&["guide", "--spec"]);
+    assert!(ok && spec.contains("## 11. Keywords"), "{}", spec);
+}

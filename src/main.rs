@@ -112,6 +112,7 @@ const USAGE: &str = "usage:
   ken init     [FILE]                         start a new story (default story.ken)
   ken fmt      FILE… [--check]                tidy layout; never changes meaning
   ken watch    [COMMAND] FILE [args]          rerun a command (default check) on save
+  ken guide    [--spec]                       how to write a story (--spec: the whole language)
 options: --given name=value,...  --engine auto|explicit|symbolic  --quiet  --world NAME
          --json   machine-readable output (one JSON object on stdout), for agents";
 
@@ -221,6 +222,11 @@ fn main() -> ExitCode {
     }
     if args.first().map(|s| s.as_str()) == Some("watch") {
         return watch(&args[1..]);
+    }
+    if args.first().map(|s| s.as_str()) == Some("guide") {
+        let spec = args[1..].iter().any(|a| a == "--spec");
+        print!("{}", if spec { SPEC } else { GUIDE });
+        return ExitCode::SUCCESS;
     }
     let Ok(o) = parse_args(&args) else {
         return usage();
@@ -509,6 +515,11 @@ fn reader_cmd(file: &str, src: &str, o: &Opts) -> Result<String, String> {
         None => Ok(reader::text(&r, o.all)),
     }
 }
+
+/// How to write a story and work with Ken, for writers and their agents.
+const GUIDE: &str = include_str!("../docs/guide.md");
+/// The whole language.
+const SPEC: &str = include_str!("../docs/spec.md");
 
 const INIT: &str = r#"# A new story. Check it:       ken check FILE
 # What the reader learns:      ken reader FILE

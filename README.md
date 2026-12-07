@@ -98,6 +98,19 @@ Editor support for Vim and Neovim (highlighting, and `:make` errors in the quick
 | `ken init [FILE]` | Starts a story (default `story.ken`): three people, a key, a lie, a telling, and expectations that hold. |
 | `ken fmt FILE… [--check]` | Tidies layout: trailing spaces, blank lines, commas, the columns of `needs:`/`effect:`/`seen by:`, comments clear of code. Never changes meaning: if the result wouldn't lex to the same tokens, nothing is written. `--check` only reports. |
 | `ken watch [COMMAND] FILE [args]` | Runs a command (default `check`) and again on every save of the story or a library it uses. `ken watch limits story.ken Ann`. |
+| `ken guide [--spec]` | How to write a story and work with Ken: a story that checks, the ideas, the loop of commands, the common pitfalls, and a note for `AGENTS.md`. `--spec` prints the whole language. |
+
+### With an AI agent
+
+Add this to your `AGENTS.md`, and the expectations become the plot's laws: the agent drafts, `ken check` decides.
+
+```
+When writing stories with Ken:
+- run `ken guide` to learn it (`ken guide --spec` for the full reference)
+- state the plot's intent as `expect` blocks; never weaken them to pass
+- run `ken check FILE` after every edit; it is the gate
+- use `ken how`, `ken limits` and `ken reader` to find what a scene needs
+```
 
 ## What the checker catches
 
