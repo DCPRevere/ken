@@ -1,0 +1,246 @@
+# Low Water at Fallow Hythe: an original murder mystery, plotted with Ken.
+#
+# Fallow Hythe is a house on a tidal island, cut off from the mainland between
+# tides. On the night of the storm, old Edmund Vane is poisoned in his study.
+# Three people look guilty in turn. The truth turns on who could have known a
+# secret that, by every account, only two men shared.
+
+world Tale
+  agent Edmund                           # the master of Fallow Hythe
+  agent Clara                            # his niece and heir, who nursed him
+  agent Hugh                             # Captain Mallory, her fiancé
+  agent Tobias                           # Edmund's brother, back from Argentina
+  agent Agnes                            # the housekeeper, who raised Clara
+  agent Garrow                           # the family solicitor
+  agent Penrose                          # a retired harbour pilot, Edmund's old friend
+  agent Rook                             # Inspector Rook, across at low water
+
+  fact change_planned: bool = false      # Edmund will sign a new will tomorrow
+  fact favours_tobias: bool = false      # the new will makes Tobias heir, not Clara
+  fact pays_debts: bool = false          # and, as a wedding gift, clears Hugh's debts
+  fact flue: bool = true                 # voices in the study carry up the flue
+  fact debts(Agent): bool = false
+  fact dosed: bool = false               # digitalis in the decanter
+  fact poisoned: bool = false
+  fact alive(Agent): bool = true
+  fact murderer: Agent in Clara, Hugh, Tobias, Agnes   # whoever poisons Edmund tonight
+  fact lamp: bool = true                 # the study lamp, seen from Penrose's tower
+  fact lantern: bool = false             # the boathouse lantern, seen from the tower too
+  fact wearing_ulster(Agent): bool = false   # Tobias's caped coat
+  fact sand_in_pocket: bool = false
+  fact on_terrace(Agent): bool = false   # was out on the terrace after ten
+  fact lit_at_lamp_out: bool = false     # the lantern burned when the study lamp went out
+  fact bottle_in_pantry: bool = false
+
+  action instruct(x: Agent, y: Agent)    # "Draw it up tonight; I sign at low water"
+    effect:  change_planned = true, favours_tobias = true, pays_debts = true
+    seen by: x, y
+  action half_heard(x: Agent, y: Agent)  # the same talk, through the flue, the end lost to the storm
+    effect:  change_planned = true, favours_tobias = true
+    seen by: x, y
+  action dose(x: Agent)                  # Edmund's own heart drops, in the brandy
+    needs:   murderer = x
+    effect:  dosed = true
+    seen by: x
+  action drink(x: Agent)                 # his nightly glass
+    needs:   dosed
+    effect:  alive(x) = false, poisoned = true
+    seen by: x
+  action borrow_ulster(x: Agent)
+    effect:  wearing_ulster(x) = true
+    seen by: x
+  action cross_terrace(x: Agent)         # past the study window, in rain and dark
+    effect:  on_terrace(x) = true
+    seen by: x, Agnes
+    seen by: every a where wearing_ulster(x) and (a = Agnes) as cross_terrace(Tobias)
+  action go_boathouse(x: Agent)          # to burn a moneylender's letters
+    effect:  lantern = true, sand_in_pocket = true
+    seen by: x
+  action leave_boathouse(x: Agent)
+    effect:  lantern = false
+    seen by: x
+  action bring_cocoa(x: Agent, y: Agent)
+    seen by: x, y
+  action clean_up(x: Agent)              # rinse the glass, change the decanter, lamp out
+    needs:   not alive(Edmund)
+    effect:  dosed = false, lamp = false, lit_at_lamp_out = lantern
+    seen by: x
+  action plant_bottle(x: Agent)          # the empty drops bottle, behind the pantry flour
+    effect:  bottle_in_pantry = true
+    seen by: x
+  action find_body(x: Agent)
+    needs:   not alive(Edmund)
+    seen by: everyone
+  action examine(x: Agent)               # the police surgeon's verdict: murder
+    needs:   poisoned
+    seen by: everyone
+  action search_ulster(x: Agent)
+    needs:   sand_in_pocket
+    seen by: x, Rook
+  action search_pantry(x: Agent)
+    needs:   bottle_in_pantry
+    seen by: everyone
+  action test_flue(x: Agent, y: Agent)   # one speaks low in the study, one listens above
+    needs:   flue
+    seen by: x, y
+
+  timeline:
+    start:
+      murderer = Clara
+      debts(Hugh) = true
+      honest(Clara) = false
+      honest(Hugh) = false
+      seen by: Clara hiding honest(Hugh)
+      seen by: Hugh hiding flue hiding honest(Clara) hiding murderer
+      seen by: (Edmund, Tobias, Agnes, Garrow, Penrose, Rook) hiding flue hiding debts(Hugh) hiding honest(Clara) hiding honest(Hugh) hiding murderer
+      Penrose watches lamp
+      Penrose watches lantern
+      Penrose watches lit_at_lamp_out
+
+    # Nine o'clock. In the study, Edmund tells Garrow to draw up a new will.
+    # Above, in the sewing room, Clara hears every word through the flue.
+    w1: instruct(Edmund, Garrow)
+          seen by: Edmund, Garrow
+          seen by: Clara secretly as half_heard(Edmund, Garrow)
+          Clara wants not alive(Edmund)
+    # Half past nine: Clara doses the decanter with her uncle's own drops.
+    n1: dose(Clara) because change_planned and favours_tobias and not pays_debts so that not alive(Edmund)
+    n2: drink(Edmund)
+    # Half past ten: Hugh, in Tobias's ulster, crosses the terrace. Agnes sees "Tobias".
+    n3a: borrow_ulster(Hugh)
+    n3: cross_terrace(Hugh)
+    n4: go_boathouse(Hugh)
+    # Twenty to eleven: Agnes brings Penrose his cocoa; across the lawn, the study lamp goes out.
+    n5: bring_cocoa(Agnes, Penrose) then clean_up(Clara)
+          Agnes watches lamp                 # she glances out with him: "He's gone to bed at last"
+    n6: plant_bottle(Clara)
+          Agnes no longer watches lamp
+    n7: leave_boathouse(Hugh)
+
+    # Morning. The tide is out and the Inspector has crossed.
+    m1: find_body(Agnes)
+    m2: examine(Rook)
+    m3: tell(Agnes, Rook, n3 as seen by Agnes)          # "Mr Tobias, on the terrace, after ten"
+          Rook suspects murderer = Tobias because Rook believes on_terrace(Tobias)
+    m4: tell(Hugh, Rook, not wearing_ulster(Hugh))      # "Billiards, all evening": a lie
+    # Clara hands the Inspector a motive for Tobias: a lie with a true core.
+    m5: tell(Clara, Rook, change_planned and not favours_tobias)
+          seen by: Clara, Rook, Penrose
+          Rook concludes murderer = Tobias because Rook believes on_terrace(Tobias) and Rook believes not favours_tobias
+    # Garrow confides in Penrose alone: nobody else knew of the change.
+    # So how did Clara know there was to be a new will at all?
+    m6: tell(Garrow, Penrose, change_planned and favours_tobias)
+          Penrose concludes favours_tobias because m6
+          Penrose concludes not honest(Clara) because m6 and m5
+          Penrose suspects murderer = Clara because m5 and Penrose believes not honest(Clara)
+    # Penrose finds boathouse sand in the ulster's pocket. Hugh owns up.
+    m7: search_ulster(Penrose)
+    m8: tell(Hugh, Rook, wearing_ulster(Hugh) and debts(Hugh))
+          seen by: Hugh, Rook, Penrose, Clara
+          Rook concludes wearing_ulster(Hugh) because m8 and m7
+          Rook concludes not (murderer = Tobias) because m8
+          Rook suspects murderer = Hugh because m8
+    # The lantern: Hugh was in the boathouse when the study lamp went out.
+    m9: tell(Penrose, Rook, lit_at_lamp_out)
+          Rook concludes not (murderer = Hugh) because m9
+    # The bottle in the pantry.
+    m10: search_pantry(Rook)
+          Rook concludes murderer = Agnes because m10
+    m11: tell(Penrose, Rook, n5 as seen by Penrose)    # Agnes was with him when the lamp went out
+          Rook concludes not (murderer = Agnes) because m11
+    m12: tell(Garrow, Rook, change_planned and favours_tobias)
+          Rook concludes favours_tobias because m12
+          Rook concludes not honest(Clara) because m12 and m5
+    # The flue: a voice in the study is heard plainly in the sewing room.
+    m13: test_flue(Penrose, Rook)
+          Penrose concludes murderer = Clara because m13 and m5 and m6
+          Rook concludes murderer = Clara because m13 and m5 and m12
+    m14: announce(Penrose, murderer = Clara)
+    # Garrow reads the draft aloud. Hugh's debts were to be paid on the wedding day.
+    m15: announce(Garrow, pays_debts)
+
+  invariant:
+    not (murderer = Tobias)
+    not (murderer = Hugh)
+    not (murderer = Agnes)
+
+  expect at n1:
+    Clara knows change_planned               # she overheard
+    Clara believes not pays_debts            # but not the end of it
+    not (Edmund believes (Clara believes change_planned))
+    not (Tobias believes change_planned)
+  expect at n5:
+    Penrose knows not lamp                   # he saw it go out
+    Penrose knows lantern                    # while the boathouse lantern burned
+    Penrose believes alive(Edmund)           # he thinks Edmund has gone to bed
+    Agnes knows not lamp                     # she saw it go out too
+  expect at m3:
+    Rook believes on_terrace(Tobias)         # Agnes's account
+    not on_terrace(Tobias)
+    Rook suspects murderer = Tobias             # first suspect
+  expect at m5:
+    Rook believes murderer = Tobias             # Clara's lie gives him a motive
+  expect at m6:
+    Rook believes not favours_tobias
+    Penrose believes favours_tobias
+    Penrose suspects murderer = Clara           # how did she know of the change at all?
+    not (Clara believes (Penrose believes not honest(Clara)))
+  expect at m8:
+    Rook suspects murderer = Hugh               # second suspect
+    not (Rook believes murderer = Tobias)
+  expect at m10:
+    Rook believes murderer = Agnes              # third suspect
+  expect at m11:
+    not (Rook believes murderer = Agnes)
+  expect at m13:
+    Rook knows murderer = Clara
+    Penrose knows murderer = Clara
+    Rook knows flue
+  expect at m14:
+    all a in Agent: a knows murderer = Clara
+  expect at m15:
+    Clara knows pays_debts                   # she killed him for nothing
+
+# The novel: what the reader is shown, chapter by chapter. Ken checks that each
+# false trail really misleads, and that Clara's guilt is never ruled out.
+world Reading about Tale
+  agent Narrator sees all of Tale
+  agent Reader
+
+  timeline:
+    # 1. High Water: the evening, from the tower. Agnes brings cocoa; the lamp goes out.
+    ch1: tell(Narrator, Reader, n5 as seen by Penrose)
+    # 2. Low Water: the body, and the surgeon's word.
+    ch2: tell(Narrator, Reader, m1) then tell(Narrator, Reader, m2)
+    # 3. The Figure on the Terrace
+    ch3: tell(Narrator, Reader, m3) then tell(Narrator, Reader, m4)
+           Reader concludes murderer = Tobias because n3
+    # 4. Two Wills: Clara's account, then Garrow's confidence.
+    ch4: tell(Narrator, Reader, m5) then tell(Narrator, Reader, m6)
+    # 5. Sand
+    ch5: tell(Narrator, Reader, m7) then tell(Narrator, Reader, m8)
+           Reader concludes not (murderer = Tobias) because m8
+           Reader concludes murderer = Hugh because m8
+    # 6. Two Lights, and a bottle behind the flour.
+    ch6: tell(Narrator, Reader, m9) then tell(Narrator, Reader, m10)
+           Reader concludes not (murderer = Hugh) because m9
+           Reader concludes murderer = Agnes because m10
+    # 7. Cocoa
+    ch7: tell(Narrator, Reader, m11) then tell(Narrator, Reader, m12)
+           Reader concludes not (murderer = Agnes) because m11
+    # 8. The Flue
+    ch8: tell(Narrator, Reader, m13) then tell(Narrator, Reader, m14)
+           Reader concludes murderer = Clara because m14
+    # 9. Low Water Again: the draft will, and the whole night as it happened.
+    ch9: tell(Narrator, Reader, m15) then tell(Narrator, Reader, w1 as seen by Clara)
+
+  expect at ch3:
+    Reader believes murderer = Tobias        # the first false trail works
+  expect at ch5:
+    Reader believes murderer = Hugh          # the second
+  expect at ch6:
+    Reader believes murderer = Agnes         # the third
+  expect throughout ch1 .. ch7:
+    possible for Reader: murderer = Clara    # and the twist is fair
+  expect at ch8:
+    Reader believes murderer = Clara

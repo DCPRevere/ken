@@ -1,0 +1,31 @@
+# expect-ok
+# A traveller who sees something that contradicts what they brought back gives up
+# as little of it as they must, rather than finding what they saw impossible. Ben's
+# lie is a real origin for what she brought back, so there is no paradox.
+time travel: fixed
+agent Ada, Ben
+agent Ada#2 is Ada#1 at e9
+fact thief: Agent in Ada, Ben
+fact lost: bool = false
+action arrive(x: Agent)
+  seen by: x
+action steal(x: Agent)
+  needs:   thief = x
+  effect:  lost = true
+  seen by: x, Ada#2
+action enter_box(x: Agent)
+  seen by: x
+timeline:
+  start:
+    thief = Ben
+    honest(Ben) = false
+    seen by: everyone hiding thief hiding honest(Ben)
+  e1: arrive(Ada#2)
+  e2: tell(Ben, Ada#1, thief = Ada)       # Ben blames her, and Ada believes him
+        seen by: Ben, Ada#1
+  e3: steal(Ben)                          # her later self watches him do it
+  e9: enter_box(Ada#1)
+expect at e1:
+  Ada#2 believes thief = Ada              # brought back
+expect at e3:
+  Ada#2 knows thief = Ben                 # given up when she sees it

@@ -11,7 +11,7 @@ use crate::world::*;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-type Known = HashMap<usize, Value>;
+pub type Known = HashMap<usize, Value>;
 
 /// Facts established by the views alone.
 pub fn observed(prog: &Program, tw: usize, st: &ForeignStore) -> Known {

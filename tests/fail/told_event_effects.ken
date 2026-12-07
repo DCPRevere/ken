@@ -1,0 +1,27 @@
+# expect-ok
+# Told of an event, a listener takes on its plain effects: Ann saw Bob cross the
+# terrace and tells Cat, so Cat believes Bob was on the terrace. That survives Cat
+# later revising her beliefs about something else (Dan's news contradicts her).
+agent Ann, Bob, Cat, Dan
+fact on_terrace(Agent): bool = false
+fact sold: bool = false
+action cross(x: Agent)
+  effect:  on_terrace(x) = true
+  seen by: x, Ann
+action sell(x: Agent)
+  effect:  sold = true
+  seen by: x
+
+timeline:
+  start:
+    seen by: everyone
+  e1: cross(Bob)
+  e2: tell(Ann, Cat, e1)
+  e3: sell(Dan)
+  e4: tell(Dan, Cat, sold)
+
+expect at e2:
+  Cat believes on_terrace(Bob)
+expect at e4:
+  Cat believes sold
+  Cat believes on_terrace(Bob)

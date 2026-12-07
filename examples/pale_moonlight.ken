@@ -1,0 +1,114 @@
+# In the Pale Moonlight (Star Trek: Deep Space Nine): to bring the Romulans into the
+# war, Sisko and Garak forge a recording of the Dominion planning to invade Romulus.
+# Senator Vreenak sees through it. His shuttle explodes on the way home, the Romulans
+# find the damaged recording in the wreckage, take its flaws for blast damage, and
+# declare war on the Dominion. Only then does Sisko learn what Garak did.
+#
+# The episode is Sisko's log, recorded afterwards and then erased: the telling opens
+# with the log and goes back over everything through his eyes.
+#
+# Try:  ken reader examples/pale_moonlight.ken
+#       ken limits examples/pale_moonlight.ken Sisko
+
+agent Sisko, Garak, Tolar, Vreenak, Quark, Romulans
+agent Dominion                           # its leaders, who appear in the fake
+
+type Killer = no_one | dominion | garak
+
+fact rod_forged: bool = false            # the recording is a fake
+fact invasion_plan: bool = false         # what the recording shows; never true
+fact alive(Agent): bool = true
+fact killer: Killer = no_one             # who killed Vreenak
+fact hurt(Agent): bool = false
+fact at_war: bool = false                # the Romulans, against the Dominion
+
+action enlist(x: Agent, y: Agent)        # "I need your help, Garak"
+  seen by: x, y
+action forge(x: Agent)                   # Tolar makes the recording, the others watch
+  effect:  rod_forged = true
+  seen by: x, Garak, Sisko
+action slash(x: Agent, y: Agent)         # Tolar, drunk, in Quark's holosuite
+  effect:  hurt(y) = true
+  seen by: x, y, Sisko
+action pay_off(x: Agent, y: Agent)       # Quark drops the charges
+  seen by: x, y
+action show_rod(x: Agent, y: Agent, content)   # "here is your proof, Senator"
+  needs:   honest(x) => x believes content
+  seen by: x, y
+action spot(x: Agent)                    # "It's a FAKE!"
+  needs:   rod_forged
+  seen by: x, Sisko
+action bomb(x: Agent, y: Agent)          # Garak's work, on the senator's shuttle
+  effect:  alive(y) = false, killer = garak
+  seen by: x
+  seen by: every a where a != x as explosion(y)
+action explosion(y: Agent)
+  effect:  alive(y) = false
+  seen by: everyone
+action plant(x: Agent, y: Agent)         # the rod is found in the wreckage
+  seen by: x
+  seen by: y as recording(Dominion, y, invasion_plan)
+action recording(x: Agent, y: Agent, content)  # what the Romulans think they have:
+                                               # the Dominion's leaders, overheard
+  needs:   honest(x) => x believes content
+  seen by: y
+action declare(x: Agent)                 # war on the Dominion
+  effect:  at_war = true
+  seen by: everyone
+action silence(x: Agent, y: Agent)       # Tolar, so he can't talk
+  effect:  alive(y) = false
+  seen by: x
+action log(x: Agent)                     # "Computer, erase that entire personal log"
+  seen by: x
+
+timeline:
+  start:
+    honest(Sisko) = false
+    seen by: Dominion                              # who know they have no such plan
+    seen by: (Sisko, Garak) hiding invasion_plan
+    seen by: every a where a != Sisko and a != Garak and a != Dominion hiding honest(Sisko) hiding invasion_plan
+  e1: enlist(Sisko, Garak)
+  e2: forge(Tolar)
+  e3: slash(Tolar, Quark)
+  e4: pay_off(Sisko, Quark)
+  e5: show_rod(Sisko, Vreenak, invasion_plan)
+  e6: spot(Vreenak)
+        Vreenak concludes not honest(Sisko) because e6
+  e7: bomb(Garak, Vreenak)
+  e8: plant(Garak, Romulans)
+        Romulans concludes killer = dominion because e8   # to keep the plan secret
+  e9: declare(Romulans) because Romulans believes invasion_plan
+  e10: silence(Garak, Tolar)
+  e11: tell(Garak, Sisko, killer = garak)          # "That's why you came to me"
+  e12: tell(Garak, Sisko, not alive(Tolar))
+  e13: log(Sisko)                                  # "I can live with it"
+
+telling:
+  log1 (Sisko): e13                    # he begins his log, after it is all over
+  log2 (Sisko): start, e1, e2           # through his eyes from the start: he knows he lies
+  log3 (Sisko): e3, e4
+  log4 (Sisko): e5, e6
+  log5 (Sisko): e7, e8, e9
+  log6 (Sisko): e10, e11, e12
+
+expect at e5:
+  Vreenak believes invasion_plan                   # he takes Sisko at his word, at first
+expect at e6:
+  Vreenak knows rod_forged
+  Vreenak knows not honest(Sisko)
+  not (Vreenak believes invasion_plan)              # and withdraws what Sisko told him
+expect at e7:
+  Garak knows killer = garak
+  Sisko believes killer = no_one                   # an accident, as far as he knows
+expect at e9:
+  Romulans believes invasion_plan                  # the flaws are blast damage
+  Romulans believes killer = dominion
+  not (Romulans believes rod_forged)
+  at_war
+expect at e12:
+  Sisko knows killer = garak
+  Sisko knows not alive(Tolar)
+  not (Quark believes rod_forged)
+expect at end:
+  Romulans believes invasion_plan                  # still
+  Garak knows (Sisko knows killer = garak)

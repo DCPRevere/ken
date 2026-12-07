@@ -240,7 +240,7 @@ pub fn who(
 // ------------------------------------------------------------------ what if
 
 /// The lines of a timeline event: its own line and the indented lines under it.
-fn event_block(lines: &[String], spec: &str) -> Option<(usize, usize, usize)> {
+pub(crate) fn event_block(lines: &[String], spec: &str) -> Option<(usize, usize, usize)> {
     // `World.label` searches only inside that world
     let (range, label) = match spec.split_once('.') {
         Some((w, l)) => {
@@ -407,7 +407,7 @@ pub fn whatif(load: Loader, src: &str, engine: Engine, change: &Change) -> Resul
 // ------------------------------------------------------------------ suggest
 
 /// Fact-level parts of a formula that someone could be told.
-fn tellable(e: &E, out: &mut Vec<E>) {
+pub(crate) fn tellable(e: &E, out: &mut Vec<E>) {
     match &e.kind {
         ExprKind::Epistemic { body, .. }
         | ExprKind::Deducible { body, .. }
@@ -588,7 +588,7 @@ pub fn suggest(load: Loader, src: &str, engine: Engine, max: usize) -> Result<St
     Ok(out)
 }
 
-fn collect_agents(prog: &Program, wid: usize, e: &E, out: &mut Vec<String>) {
+pub(crate) fn collect_agents(prog: &Program, wid: usize, e: &E, out: &mut Vec<String>) {
     let w = &prog.worlds[wid];
     match &e.kind {
         ExprKind::Epistemic { agent, body, .. }

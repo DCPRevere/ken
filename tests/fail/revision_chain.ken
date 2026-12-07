@@ -1,0 +1,56 @@
+# expect-ok
+# A history revised twice. The traveller carries a belief about who did it, naming
+# a person, from one rewrite to the next, and stands where her earlier self stood.
+time travel: overwrite
+
+world Loop1
+  agent Mara, Hugo, Lord
+  fact killer: Agent in Hugo, Mara
+  fact alive(Agent): bool = true
+  fact knife_hidden: bool = false
+  action stab(x: Agent)
+    needs: killer = x and not knife_hidden
+    effect: alive(Lord) = false
+    seen by: x
+  action find(x: Agent)
+    needs: not alive(Lord)
+    seen by: everyone
+  action see_cuff(x: Agent, k: Agent)    # a bloodied cuff
+    needs: killer = k
+    seen by: x
+  action rewind(x: Agent)
+    seen by: x
+  timeline:
+    start:
+      killer = Hugo
+      seen by: Hugo
+      seen by: (Mara, Lord) hiding killer
+    e1: stab(Hugo)
+    e2: find(Mara)
+    e3: see_cuff(Mara, Hugo)
+    e4: rewind(Mara)
+
+world Loop2 revises Loop1 from start
+  agent Mara#2 is Loop1.Mara at e4
+  action arrive(x: Agent)
+    seen by: x
+  action hide_knife(x: Agent)
+    effect: knife_hidden = true
+    seen by: x
+  timeline:
+    a1: arrive(Mara#2)
+    a2: hide_knife(Mara#2) because Mara#2 believes killer = Hugo
+    a3: rewind(Mara#2)
+  expect at a1:
+    Mara#2 knows killer = Hugo
+
+world Loop3 revises Loop2 from start
+  agent Mara#3 is Loop2.Mara#2 at a3
+  timeline:
+    b1: arrive(Mara#3)
+  expect at b1:
+    Mara#3 knows killer = Hugo
+    alive(Lord)
+
+expect at end:
+  alive(Lord)

@@ -264,6 +264,16 @@ pub struct Expect {
     pub span: Span,
 }
 
+/// A chapter of the telling: the events it shows, through whose eyes (`None`: shown
+/// plainly, as an all-seeing narrator would).
+#[derive(Clone, Debug)]
+pub struct Chapter {
+    pub label: String,
+    pub pov: Option<String>,
+    pub events: Vec<String>,
+    pub span: Span,
+}
+
 #[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub enum Decl {
@@ -300,6 +310,8 @@ pub enum Decl {
         needs: Vec<E>,
         effects: Vec<Assign>,
         seen_by: Option<Vec<SeenItem>>,
+        /// how many items each `seen by` line gave (later lines refine earlier ones)
+        seen_lines: Vec<usize>,
         unseen: bool,
         span: Span,
     },
@@ -324,6 +336,8 @@ pub enum Decl {
         span: Span,
     },
     Timeline(Vec<EventDecl>),
+    /// `telling:` the order the story is told in, chapter by chapter
+    Telling(Vec<Chapter>),
     Expect(Expect),
     TimeTravel(String, Span),
     AllowBootstrap,

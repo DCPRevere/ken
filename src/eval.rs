@@ -81,9 +81,7 @@ impl<'a> Ev<'a> {
             .zip(args)
             .map(|(t, v)| coerce(w, t, v))
             .collect();
-        w.slot_of
-            .get(&(fact.to_string(), args.clone()))
-            .copied()
+        w.slot(fact, &args)
             .ok_or_else(|| {
                 format!(
                     "{}({}) is not a valid fact",
@@ -280,6 +278,14 @@ impl<'a> Ev<'a> {
                 }
                 if let Some(tw) = self.foreign_world(body)? {
                     return self.foreign_epistemic(w, a, tw, *mode, env, body);
+                }
+                // `x believes content`, where what was said is about another world
+                if let ExprKind::Name(n) = &body.kind {
+                    if let Some(Value::Formula(f)) = env_get(env, n) {
+                        if let Some(tw) = self.foreign_world(&f.expr)? {
+                            return self.foreign_epistemic(w, a, tw, *mode, &f.env, &f.expr);
+                        }
+                    }
                 }
                 Ok(Value::Bool(self.kripke_epistemic(w, a, *mode, env, body)?))
             }
@@ -697,6 +703,18 @@ impl<'a> Ev<'a> {
         let world = self.world();
         let mut found: Option<usize> = None;
         for n in names {
+            // a name of another world's agent (`honest(Pell)` in a reading of a tale)
+            // makes a fact both worlds have (like `honest`) the other world's
+            if !world.agent_names.contains_key(&n) && !world.facts.contains_key(&n) {
+                for &o in &world.about {
+                    if self.prog.worlds[o].agent_names.contains_key(&n) {
+                        if matches!(found, Some(f) if f != o) {
+                            return Err("a belief can't mix facts from different worlds".into());
+                        }
+                        found = Some(o);
+                    }
+                }
+            }
             if world.facts.contains_key(&n) {
                 continue;
             }
@@ -743,6 +761,10 @@ pub fn coerce(w: &World, ty: &Ty, v: Value) -> Value {
 }
 
 /// Names that look like fact references in a formula (unbound names and calls).
+pub fn fact_names_pub(e: &E, out: &mut Vec<String>) {
+    fact_names(e, out)
+}
+
 pub fn fact_names(e: &E, out: &mut Vec<String>) {
     match &e.kind {
         ExprKind::Name(n) => out.push(n.clone()),

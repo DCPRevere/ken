@@ -1,0 +1,451 @@
+# The Expanse: the nine novels, Leviathan Wakes to Leviathan Falls, as one world.
+#
+# A skeleton of the secrets that drive the series, and who learns each one when.
+# Side plots are left out, and a few hand-offs are simplified: Yao hands over the
+# cube that Lt Kelly carried off the Donnager, and Julie's message reaches Fred.
+#
+# The secrets. Two are open questions from the start (who sent the stealth
+# ships, and where they were built); the rest begin as backstory that only a few
+# people saw, so everyone else takes the ordinary view until shown otherwise:
+#   stealth_owner        who sent the stealth ships (Protogen)
+#   earth_built          the ships came out of Earth's yards
+#   julie_opa            Julie Mao, heiress, works for the OPA
+#   mao_behind           her father's money is behind Protogen
+#   errinwright_traitor  Avasarala's superior is selling the protomolecule with Mao
+#   naomi_son            Naomi has a son, Filip, by Marco Inaros
+#   builders_killed      whoever built the gates was wiped out by something else
+#
+# Try:  ken limits examples/expanse.ken Holden
+#       ken limits examples/expanse.ken Miller --at e1
+#       ken limits examples/expanse.ken Avasarala --about Errinwright
+
+agent Holden, Naomi, Amos, Alex
+agent Miller, Julie, Fred, Dresden, Mao, Yao
+agent Avasarala, Errinwright, Bobbie, Prax
+agent Clarissa, Investigator, Marco, Filip, Duarte, Elvi
+
+type Power = mars | earth | protogen
+type Cause = calm | monster | martians | earthers      # what struck Ganymede
+type Bomber = unknown | roci | melba                   # who destroyed the Seung Un
+
+# the secrets
+fact stealth_owner: Power
+fact earth_built: bool
+fact julie_opa: bool = false
+fact mao_behind: bool = false
+fact errinwright_traitor: bool = false
+fact naomi_son: bool = false
+fact builders_killed: bool = false
+
+# backstory
+action recruit(x: Agent, y: Agent)                     # Julie joins the OPA
+  effect:  julie_opa = true
+  seen by: x, y
+action invest(x: Agent, y: Agent)                      # Mao money into Protogen
+  effect:  mao_behind = true
+  seen by: x, y, Errinwright
+action bargain(x: Agent, y: Agent)
+  effect:  errinwright_traitor = true
+  seen by: x, y
+action bear(x: Agent, y: Agent)                        # Naomi, Marco, and their son
+  effect:  naomi_son = true
+  seen by: x, y, Filip
+action fall_silent()                                   # two billion years ago
+  effect:  builders_killed = true
+  seen by: Investigator
+
+# what happens
+fact alive(Agent): bool = true
+fact free(Agent): bool = true
+fact carrying(Agent): bool = false                     # Kelly's data cube
+fact canterbury_lost: bool = false
+fact war: bool = false
+fact protomolecule: bool = false                       # Protogen has the thing from Phoebe
+fact infected(Agent): bool = false
+fact julie_on_eros: bool = false
+fact lockdown: bool = false
+fact eros_seeded: bool = false
+fact julie_in_eros: bool = false                       # what is left of Julie steers Eros
+fact eros_moving: bool = false
+fact eros_on_venus: bool = false
+fact ganymede_cause: Cause = calm
+fact mei_on_io: bool = false
+fact mei_missing: bool = false
+fact ring_built: bool = false
+fact bomber: Bomber = unknown
+fact investigator_active: bool = false
+fact gates_open: bool = false
+fact sample_stolen: bool = false
+fact navy_gone: bool = false                           # Martian ships gone through the gates
+fact rocks_coming: bool = false
+fact earth_hit: bool = false
+fact laconia_rules: bool = false
+fact duarte_lucid: bool = true
+
+# ------------------------------------------------------------ book 1: Leviathan Wakes
+action find_phoebe(x: Agent)                           # the sample from Phoebe
+  effect:  protomolecule = true
+  seen by: x, Mao
+action capture(x: Agent, y: Agent)                     # the Scopuli is taken
+  seen by: x, y
+action infect(y: Agent)
+  needs:   protomolecule
+  effect:  infected(y) = true
+  seen by: y
+action reach_eros(x: Agent)
+  effect:  julie_on_eros = true
+  seen by: x
+action die(x: Agent)
+  effect:  alive(x) = false
+action find_navy_part(x: Agent)                        # a Martian navy beacon on the Scopuli
+  seen by: Holden, Naomi, Amos, Alex
+action ambush(who: Power)                               # the stealth ships fire
+  needs:   stealth_owner = who
+  effect:  canterbury_lost = true
+  seen by: Dresden, Mao
+  seen by: (Holden, Naomi, Amos, Alex) as lose_canterbury()
+action lose_canterbury()
+  effect:  canterbury_lost = true
+  seen by: Holden, Naomi, Amos, Alex
+action broadcast(x: Agent, content)                    # to the whole system
+  needs:   honest(x) => x believes content
+  seen by: everyone
+action riot()
+  effect:  war = true
+  seen by: everyone
+action rescue(x: Agent, y: Agent)                      # the Donnager takes them aboard
+  seen by: x, Holden, Naomi, Amos, Alex
+action scan_attackers(x: Agent)
+  needs:   earth_built
+  seen by: x
+action hand_cube(x: Agent, y: Agent)
+  needs:   carrying(x)
+  effect:  carrying(x) = false, carrying(y) = true
+  seen by: x, y, Naomi, Amos, Alex
+action strike(who: Power, y: Agent)                     # the Donnager goes down with Yao
+  needs:   stealth_owner = who
+  effect:  alive(y) = false
+  seen by: Dresden, Mao
+  seen by: every a where a != Dresden and a != Mao as lose_ship(y)
+action lose_ship(y: Agent)
+  effect:  alive(y) = false
+  seen by: everyone
+action read_cube(x: Agent)                             # it takes Tycho to decrypt it
+  needs:   carrying(x) and earth_built
+  seen by: x
+action hire(x: Agent, y: Agent)                        # the Maos want their daughter back
+  seen by: x, y
+action search_flat(x: Agent)                           # OPA literature in Julie's flat
+  needs:   julie_opa
+  seen by: x
+action trace(x: Agent)                                 # a booking on Eros
+  needs:   julie_on_eros
+  seen by: x
+action find_body(x: Agent, y: Agent)
+  needs:   julie_on_eros and not alive(Julie) and infected(Julie)
+  seen by: x, y
+action seed_eros(x: Agent)
+  needs:   protomolecule
+  effect:  eros_seeded = true, lockdown = true
+  seen by: x, Mao
+  seen by: every a where a != x and a != Mao as radiation_alarm()
+action radiation_alarm()
+  effect:  lockdown = true
+  seen by: everyone
+action see_shelters(x: Agent)                          # the vomit zombies
+  needs:   eros_seeded
+  seen by: x, Holden
+action raid_thoth(x: Agent)                            # Protogen's station
+  needs:   stealth_owner = protogen
+  seen by: x, Holden, Naomi, Amos, Alex, Miller
+action see_lab(x: Agent)                               # what they were growing
+  needs:   protomolecule
+  seen by: x, Holden, Naomi, Amos, Alex, Miller
+action shoot(x: Agent, y: Agent)
+  effect:  alive(y) = false
+  seen by: x, y, Holden, Amos
+action eros_wakes()
+  effect:  julie_in_eros = true
+action eros_moves()
+  effect:  eros_moving = true
+  seen by: everyone
+action divert(x: Agent)                                # Miller finds her, and she turns
+  needs:   julie_in_eros
+  effect:  eros_on_venus = true, eros_moving = false, alive(x) = false
+  seen by: x, Holden                                   # on the radio, to the end
+  seen by: every a where a != x and a != Holden as eros_falls()
+action eros_falls()
+  effect:  eros_on_venus = true, eros_moving = false
+  seen by: everyone
+
+# ------------------------------------------------------------ book 2: Caliban's War
+action take_mei(x: Agent)
+  effect:  mei_on_io = true, mei_missing = true
+  seen by: x, Errinwright
+  seen by: Prax as lose_mei()
+action lose_mei()
+  effect:  mei_missing = true
+  seen by: Prax
+action ganymede(c: Cause)                              # each side sees the other fire
+  effect:  ganymede_cause = c
+  seen by: Bobbie, Mao, Errinwright
+  seen by: (Avasarala, Holden, Naomi, Amos, Fred, Prax, Elvi) as ganymede(martians)
+  seen by: Alex as ganymede(earthers)
+action exile(x: Agent, y: Agent)                       # Avasarala, sent off on Mao's yacht
+  seen by: x, y
+action rescue_mei(x: Agent)                            # the lab on Io
+  needs:   mei_on_io and ganymede_cause = monster
+  effect:  mei_missing = false
+  seen by: x, Naomi, Amos, Alex, Prax
+action arrest(x: Agent)
+  effect:  free(x) = false
+  seen by: everyone
+action build_ring()                                    # Venus throws something out past Uranus
+  effect:  ring_built = true
+  seen by: everyone
+
+# ------------------------------------------------------------ book 3: Abaddon's Gate
+action blow_up(b: Bomber)                              # Melba (Clarissa Mao) frames the Roci
+  effect:  bomber = b
+  seen by: Clarissa
+  seen by: (Holden, Naomi, Amos, Alex) as blow_up(unknown)
+  seen by: every a where a != Clarissa and a != Holden and a != Naomi and a != Amos and a != Alex as blow_up(roci)
+action wake(x: Agent)                                  # the investigator, wearing Miller's face
+  effect:  investigator_active = true
+  seen by: x
+action appear(x: Agent, y: Agent)
+  needs:   investigator_active
+  seen by: x, y
+action open_gates(x: Agent)                            # the station stands down
+  needs:   ring_built
+  effect:  gates_open = true
+  seen by: everyone
+
+# ------------------------------------------------------------ book 4: Cibola Burn
+action show_ruins(x: Agent, y: Agent)                  # the builders' dead world
+  needs:   builders_killed
+  seen by: x, y
+
+# ------------------------------------------------------------ book 5: Nemesis Games
+action steal_sample(x: Agent)
+  effect:  sample_stolen = true
+  seen by: x, Duarte
+action find_theft(x: Agent)
+  needs:   sample_stolen
+  seen by: x, Holden
+action defect(x: Agent)                                # Martian ships through the gates
+  effect:  navy_gone = true
+  seen by: x
+action track_ships(x: Agent)
+  needs:   navy_gone
+  seen by: x, Alex
+action leave(x: Agent)                                 # Naomi goes, and won't say why
+  seen by: x, Holden, Amos, Alex
+action launch_rocks(x: Agent)
+  effect:  rocks_coming = true
+  seen by: x, Filip, Naomi                             # she is aboard Marco's ship
+action rocks_fall(x: Agent)
+  effect:  earth_hit = true, rocks_coming = false
+  seen by: everyone
+action spring(x: Agent, y: Agent)                      # Amos takes Clarissa out of prison
+  effect:  free(y) = true
+  seen by: x, y
+
+# ------------------------------------------------------------ book 6: Babylon's Ashes
+action defeat(x: Agent)
+  seen by: everyone
+action walk_away(x: Agent, y: Agent)                   # Filip leaves his father
+  seen by: x, y, Naomi
+
+# ------------------------------------------------------------ book 7: Persepolis Rising
+action take_medina(x: Agent)                           # in ships grown, not built
+  needs:   navy_gone and sample_stolen and gates_open
+  effect:  laconia_rules = true
+  seen by: everyone
+action take_prisoner(x: Agent, y: Agent)
+  effect:  free(y) = false
+  seen by: everyone
+action learn_enemy(x: Agent)
+  needs:   builders_killed
+  seen by: x
+
+# ------------------------------------------------------------ book 8: Tiamat's Wrath
+action transform(x: Agent)                             # Duarte remakes himself, and is lost
+  effect:  duarte_lucid = false
+  seen by: x, Elvi, Holden
+action blackout()                                      # the dark gods answer
+  seen by: everyone
+action study(x: Agent)
+  needs:   builders_killed
+  seen by: x
+action sacrifice(x: Agent)
+  effect:  alive(x) = false
+  seen by: everyone
+action escape(x: Agent)
+  effect:  free(x) = true
+  seen by: x, Naomi, Elvi
+
+# ------------------------------------------------------------ book 9: Leviathan Falls
+action close_gates(x: Agent)                           # Holden, inside the network
+  needs:   gates_open
+  effect:  gates_open = false, alive(x) = false
+  seen by: everyone
+
+timeline:
+  start:
+    stealth_owner = protogen
+    earth_built = true
+    carrying(Yao) = true
+    seen by: Dresden, Mao
+    seen by: every a where a != Dresden and a != Mao hiding stealth_owner hiding earth_built
+
+  # ---------------------------------------------------------- backstory
+  p1: fall_silent()
+  p2: bear(Naomi, Marco)
+  p3: recruit(Fred, Julie)
+  p4: invest(Mao, Dresden)
+  p5: bargain(Errinwright, Mao)
+
+  # ---------------------------------------------------------- Leviathan Wakes
+  lw1: find_phoebe(Dresden)
+  lw2: capture(Dresden, Julie)
+  lw3: infect(Julie)
+  lw4: find_navy_part(Holden)
+  lw5: ambush(protogen)
+        Holden concludes stealth_owner = mars because lw4 and lw5
+  lw6: broadcast(Holden, stealth_owner = mars) because Holden believes stealth_owner = mars
+  lw7: riot()
+  lw8: hire(Mao, Miller)
+  lw9: search_flat(Miller)
+  lw10: rescue(Yao, Holden)
+        Yao concludes not (stealth_owner = mars) because lw10   # Mars knows it sent no such ships
+  lw11: scan_attackers(Yao)
+  lw12: hand_cube(Yao, Holden)
+  lw13: strike(protogen, Yao)
+  lw14: reach_eros(Julie)
+  lw15: tell(Julie, Fred, julie_on_eros)
+  lw16: die(Julie)
+  lw17: hand_cube(Holden, Fred)
+  lw18: read_cube(Fred)
+  lw19: tell(Fred, Holden, earth_built)
+        Holden concludes not (stealth_owner = mars) because lw19
+  lw20: tell(Fred, Holden, julie_on_eros)
+  lw21: trace(Miller)
+  e1: find_body(Miller, Holden)
+  e2: seed_eros(Dresden)
+  e3: see_shelters(Miller)
+  t1: raid_thoth(Fred)
+  t1b: see_lab(Fred)
+  t2: tell(Dresden, Miller, mao_behind)
+        seen by: Dresden, Miller, Holden, Amos
+  t3: shoot(Miller, Dresden) because eros_seeded
+  e4: eros_wakes()
+  e5: eros_moves()
+        Miller concludes julie_in_eros because e1 and e5
+  e6: divert(Miller) because Miller believes julie_in_eros
+
+  # ---------------------------------------------------------- Caliban's War
+  cw1: take_mei(Mao)
+  cw2: ganymede(monster)
+  cw3: tell(Bobbie, Avasarala, ganymede_cause = monster)
+  cw4: tell(Prax, Holden, mei_missing)
+  cw5: exile(Errinwright, Avasarala)
+        Avasarala concludes errinwright_traitor because cw3 and cw5
+        Avasarala concludes (Errinwright believes errinwright_traitor) because cw3 and cw5
+  cw6: rescue_mei(Holden)
+  cw7: broadcast(Avasarala, errinwright_traitor)
+  cw8: arrest(Mao)
+  cw9: arrest(Errinwright)
+  cw10: build_ring()
+
+  # ---------------------------------------------------------- Abaddon's Gate
+  ag1: blow_up(melba)
+  ag2: wake(Investigator)
+  ag3: appear(Investigator, Holden)
+  ag4: open_gates(Holden)
+  ag5: tell(Clarissa, Holden, bomber = melba)
+  ag6: broadcast(Holden, bomber = melba)
+  ag7: arrest(Clarissa)
+
+  # ---------------------------------------------------------- Cibola Burn
+  cb1: show_ruins(Investigator, Holden)
+
+  # ---------------------------------------------------------- Nemesis Games
+  ng1: steal_sample(Marco)
+  ng2: find_theft(Fred)
+  ng3: leave(Naomi) because naomi_son
+  ng4: defect(Duarte)
+  ng5: track_ships(Bobbie)
+  ng6: launch_rocks(Marco)
+  ng7: rocks_fall(Marco)
+  ng8: spring(Amos, Clarissa)
+  ng9: tell(Naomi, Holden, naomi_son)
+
+  # ---------------------------------------------------------- Babylon's Ashes
+  ba1: defeat(Marco)
+  ba2: walk_away(Filip, Marco)
+
+  # ---------------------------------------------------------- Persepolis Rising
+  pr1: take_medina(Duarte)
+  pr2: take_prisoner(Duarte, Holden)
+  pr3: learn_enemy(Duarte)
+
+  # ---------------------------------------------------------- Tiamat's Wrath
+  tw1: transform(Duarte)
+  tw2: blackout()
+  tw3: study(Elvi)
+  tw4: sacrifice(Bobbie)
+  tw5: escape(Holden)
+
+  # ---------------------------------------------------------- Leviathan Falls
+  lf1: close_gates(Holden) because builders_killed
+
+expect at lw6:
+  Holden believes stealth_owner = mars          # and tells everyone
+  Avasarala believes stealth_owner = mars
+  Dresden knows (Holden believes stealth_owner = mars)
+expect at lw10:
+  not (Yao believes stealth_owner = mars)
+expect at lw13:
+  carrying(Holden)                              # he has the proof
+  not (Holden believes earth_built)             # and can't read it
+expect at lw19:
+  Holden knows earth_built
+expect at lw9:
+  Miller knows julie_opa
+  not (Mao believes julie_opa)                  # her own father doesn't know
+expect before e1:
+  not (Miller believes not alive(Julie))
+expect at e1:
+  Miller knows not alive(Julie)
+  not (Miller believes (Fred believes julie_opa))   # he can't know the OPA knew her
+  not (Holden believes julie_opa)                   # what Miller knows, Holden doesn't
+expect at e2:
+  Holden believes lockdown
+  not (Holden believes eros_seeded)
+expect at t1:
+  Holden knows stealth_owner = protogen
+expect at e6:
+  not (Avasarala believes julie_in_eros)        # all she saw was Eros fall
+expect at cw2:
+  Avasarala believes ganymede_cause = martians
+  Alex believes ganymede_cause = earthers
+  Bobbie knows ganymede_cause = monster
+expect at cw5:
+  Avasarala knows (Errinwright knows errinwright_traitor)
+  not (Errinwright believes (Avasarala believes errinwright_traitor))
+expect at ag1:
+  Avasarala believes bomber = roci
+  not (Holden believes bomber = roci)
+expect at ag6:
+  Avasarala believes bomber = melba
+expect before ng9:
+  not (Holden believes naomi_son)
+expect at ng9:
+  Holden knows naomi_son
+expect at pr1:
+  Avasarala believes navy_gone                  # where the Martian ships went
+expect at tw3:
+  Elvi knows builders_killed
+expect at lf1:
+  not gates_open

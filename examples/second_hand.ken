@@ -1,0 +1,318 @@
+# The Second Hand: an original murder mystery with a closed time loop.
+#
+# Hallowmere, 1912. Sir Ambrose Hale has built the Escapement, a cabinet that
+# sends whoever stands in it two hours back. On the night he shows it to his
+# household, he is poisoned in his study.
+#
+# His goddaughter, Vera Lisle, works out that his partner Fenn did it. Two
+# witnesses swear they saw *her* on the observatory stair at the hour of the
+# murder, when she was in the library with Lady Hale. She brands them both
+# liars, steps into the Escapement at five to midnight, and arrives at ten
+# o'clock to stop Fenn.
+#
+# She was the woman on the stair. She spends the murder hour watching an
+# innocent man, which makes her his alibi. She sat all evening with the
+# killer, which made her the killer's alibi. And because Fenn saw someone
+# spying on his work, he stayed at his telescope and missed the nightcap he
+# had shared with Ambrose for twenty years: the one night a chemist was not
+# there to smell the bitter almonds.
+#
+# Ken checks that the loop closes, and that what Vera carries back has a real
+# origin rather than coming out of the loop itself. It also checks that every
+# disguise, secret sighting, lie, retraction and reason fits.
+
+time travel: fixed
+
+world Tale
+  use space
+
+  agent Ambrose                          # Sir Ambrose Hale, horologist
+  agent Imogen                           # Lady Hale
+  agent Fenn                             # his partner, an astronomer and photographer
+  agent Pell                             # the butler
+  agent Dora                             # Lady Hale's maid
+  agent Vera                             # his goddaughter, who solves things
+  agent Vera#2 is Vera#1 at x1           # Vera, two hours later
+
+  type Place = study | library | hall | kitchen | lawn | stair | observatory | coach_house
+
+  fact works: bool = true                # the Escapement really does send you back
+  fact bigamy: bool = false              # Imogen's first husband is alive
+  fact kept_cyanide: bool = true         # Fenn keeps cyanide in his darkroom, for plates
+  fact murderer: Agent in Imogen, Fenn, Dora
+  fact jar_empty: bool = false           # the darkroom's cyanide jar
+  fact dosed: bool = false               # cyanide in the decanter
+  fact alive(Agent): bool = true
+  fact skipped: bool = false             # Fenn missed the nightcap, the first time in twenty years
+  fact wearing_shawl(Agent): bool = false    # Imogen's grey Kashmir shawl
+  fact wearing_cap(Agent): bool = false      # Dora's cap and apron
+  fact on_stair(Agent): bool = false     # the observatory stair, which looks down on the study window
+
+  action demonstrate(x: Agent)           # a lit candle goes into the cabinet, and is found burning in it two hours before
+    needs:   works
+    seen by: everyone
+  action quarrel(x: Agent, y: Agent)     # "You will not live to patent my escapement"
+    seen by: everyone
+  action read_letter(x: Agent)           # from a man in Valparaiso who signs himself her husband
+    needs:   bigamy
+    seen by: x
+  action take_poison(x: Agent)
+    needs:   space.at(x) = coach_house
+    effect:  jar_empty = true
+    seen by: x
+  action search_jar(x: Agent)
+    needs:   jar_empty and space.at(x) = coach_house
+    seen by: x
+  action arrive(x: Agent)                # out of the Escapement
+    seen by: x
+  action climb(x: Agent)                 # up the outside stair of the observatory
+    needs:   space.at(x) = stair
+    effect:  on_stair(x) = true
+    seen by: x
+  action spy_on(x: Agent, y: Agent)
+    needs:   on_stair(x)
+    seen by: x
+  action stargaze(x: Agent)              # at the telescope, plates in the camera
+    needs:   space.at(x) = observatory
+    seen by: x
+  action fill_decanter(x: Agent)
+    needs:   space.at(x) = study
+    effect:  dosed = false
+    seen by: x, every a where space.at(a) = study
+  action change_clothes(x: Agent, y: Agent)   # x's shawl for y's cap and apron
+    effect:  wearing_shawl(y) = true, wearing_cap(x) = true
+    seen by: x, y
+  action change_back(x: Agent, y: Agent)
+    effect:  wearing_shawl(y) = false, wearing_cap(x) = false
+    seen by: x, y
+  action slip_into(x: Agent, p: Place)   # through the conservatory passage
+    needs:   space.at(x) != p
+    effect:  space.at(x) = p
+    seen by: x, every a where space.at(a) = p
+    seen by: every a where wearing_cap(x) and a != x and space.at(a) = p as slip_into(Dora, p)
+  action dose(x: Agent)
+    needs:   murderer = x and space.at(x) = study
+    effect:  dosed = true
+    seen by: x
+  action cough(x: Agent)
+    seen by: x, every a where space.at(a) = space.at(x)
+    seen by: every a where wearing_shawl(x) and a != x and space.at(a) = space.at(x) as cough(Imogen)
+  action stay_at_telescope(x: Agent)     # and so miss the nightcap
+    effect:  skipped = true
+    seen by: x
+  action drink(x: Agent)
+    needs:   dosed
+    effect:  alive(x) = false
+    seen by: x
+  action find_body(x: Agent)             # and two glasses: one drunk, one never poured
+    needs:   not alive(Ambrose) and skipped
+    seen by: everyone
+  action search_darkroom(x: Agent)
+    needs:   kept_cyanide and jar_empty
+    seen by: x
+  action enter_escapement(x: Agent)
+    needs:   works and space.at(x) = coach_house
+    seen by: x
+
+  timeline:
+    start @ 0:                           # nine o'clock, after dinner
+      murderer = Imogen
+      bigamy = true
+      honest(Imogen) = false
+      space.at(Ambrose) = study
+      space.at(Imogen) = study
+      space.at(Fenn) = study
+      space.at(Pell) = study
+      space.at(Dora) = study
+      space.at(Vera) = study
+      space.at(Vera#2) = coach_house     # not yet arrived
+      space.distance(study, hall) = 1
+      space.distance(library, hall) = 1
+      space.distance(study, library) = 2
+      space.distance(hall, kitchen) = 2
+      space.distance(hall, lawn) = 1
+      space.distance(lawn, coach_house) = 2
+      space.distance(lawn, stair) = 3
+      space.distance(stair, observatory) = 1
+      seen by: Imogen
+      seen by: Ambrose hiding bigamy hiding murderer hiding honest(Imogen)
+      seen by: Fenn hiding bigamy hiding murderer hiding honest(Imogen) hiding honest(Vera)
+      seen by: (Pell, Dora) hiding works hiding bigamy hiding murderer hiding honest(Imogen) hiding kept_cyanide
+      seen by: (Vera, Vera#2) hiding works hiding bigamy hiding murderer hiding honest(Imogen) hiding honest(Pell) hiding honest(Fenn) hiding kept_cyanide
+
+    # Nine o'clock. The candle, and the quarrel.
+    d1 @ 2: demonstrate(Ambrose)
+    d2 @ 10: quarrel(Fenn, Ambrose)
+    # A quarter past: the letter. Imogen reads the hand over his shoulder.
+    d3 @ 15: read_letter(Ambrose)
+          seen by: Ambrose, Imogen secretly
+          Imogen wants not alive(Ambrose)
+    # The household scatters.
+    d4 @ 20: space.go(Fenn, observatory) then space.go(Pell, kitchen) then space.go(Dora, kitchen)
+    d5 @ 22: space.go(Imogen, library) then space.go(Vera, library)
+    # Twenty to ten: Lady Hale goes "for a headache powder". She goes to the darkroom.
+    d6 @ 40: space.go(Imogen, coach_house)
+          seen by: Imogen
+          seen by: Vera as space.go(Imogen, hall)      # "a headache powder, from my room"
+    d7 @ 44: take_poison(Imogen)
+    d8 @ 50: space.go(Imogen, library)
+
+    # Ten o'clock. A second Vera steps out of the Escapement, sure that Fenn will kill.
+    v0 @ 60: arrive(Vera#2)
+    v1 @ 61: search_jar(Vera#2) because Vera#2 believes murderer = Fenn   # empty: he has it already, she thinks
+    v2 @ 66: space.go(Vera#2, stair)
+          seen by: Vera#2
+    v3 @ 67: climb(Vera#2)
+          seen by: Vera#2, Pell secretly             # Pell, crossing the lawn with a lantern
+    v4 @ 70: spy_on(Vera#2, Fenn) then stargaze(Fenn)
+          seen by: Vera#2, Fenn secretly             # he sees her face in the dome glass, and doesn't turn round
+    # Twenty past: Pell fills the decanter fresh, and tastes it.
+    p0 @ 79: space.go(Pell, study)
+    p1 @ 80: fill_decanter(Pell)
+    p2 @ 84: space.go(Pell, kitchen)
+          seen by: Pell, Ambrose
+    # Twenty-five past: Dora brings cocoa to the library.
+    s0 @ 85: space.go(Dora, library)
+    # Vera goes to the hall for the star atlas. Behind her, shawl and cap change hands.
+    s1 @ 88: space.go(Vera, hall)
+    s2 @ 89: change_clothes(Imogen, Dora)
+    # In Dora's cap, Imogen slips through the conservatory into the study.
+    # Ambrose looks up and sees the maid. So does Vera#2, from the stair.
+    s3 @ 92: slip_into(Imogen, study)
+          seen by: Imogen
+          seen by: Ambrose as slip_into(Dora, study)
+          seen by: Vera#2 as slip_into(Dora, study)
+    s4 @ 93: dose(Imogen) because Imogen believes bigamy so that not alive(Ambrose)
+    s5 @ 94: space.go(Vera, library)
+    # In the wing chair, under the grey shawl, "Lady Hale" coughs.
+    s6 @ 97: cough(Dora)
+    s7 @ 99: slip_into(Imogen, library) then change_back(Imogen, Dora)
+          seen by: Imogen, Dora
+    s8 @ 102: space.go(Dora, kitchen)
+          seen by: Dora, Pell
+    # A quarter to eleven: the hour of the nightcap. Fenn stays where he is.
+    f1 @ 105: stargaze(Fenn)
+          seen by: Fenn, Vera#2 secretly except Fenn  # she thinks herself unseen; he knows better
+    f2 @ 106: stay_at_telescope(Fenn) because Fenn believes on_stair(Vera)
+    f3 @ 110: drink(Ambrose)
+
+    # A quarter past eleven.
+    b1 @ 135: find_body(Pell)
+    # The inquiry, in the study. Vera#2 listens from the conservatory.
+    i1 @ 140: tell(Pell, Vera, p1)                 # "I filled it fresh at twenty past ten, and tasted it"
+          seen by: Pell, Vera, Fenn, Imogen, Vera#2 secretly
+    i2 @ 141: tell(Pell, Vera, v3)                 # "...and I saw you, miss, going up the observatory stair"
+          seen by: Pell, Vera, Fenn, Imogen, Vera#2 secretly
+          Vera concludes not honest(Pell) because i2
+    i3 @ 142: tell(Fenn, Vera, v4 as seen by Fenn) # "You were spying on me. I saw you in the glass."
+          seen by: Pell, Vera, Fenn, Imogen, Vera#2 secretly
+          Vera concludes not honest(Fenn) because i3
+    i4 @ 143: tell(Vera, Fenn, not on_stair(Vera)) # "I was in the library all evening, with Lady Hale"
+          seen by: Pell, Vera, Fenn, Imogen, Vera#2 secretly
+          Fenn concludes not honest(Vera) because i4
+    i5 @ 145: tell(Imogen, Vera, kept_cyanide) so that Vera believes murderer = Fenn
+          Imogen wants Vera believes murderer = Fenn
+    i6 @ 150: space.go(Vera, coach_house)
+    i7 @ 151: search_darkroom(Vera)
+          Vera concludes murderer = Fenn because d2 and b1 and i7 and Vera believes not honest(Fenn)
+          Vera wants alive(Ambrose)
+    # Five to midnight.
+    x1 @ 175: enter_escapement(Vera) because Vera believes murderer = Fenn so that alive(Ambrose)
+
+    # Midnight. One Vera now, and she has been on the stair.
+    r1 @ 181: tell(Vera#2, Fenn, v4)               # "It was I on your stair. I came back through the Escapement."
+          Fenn concludes honest(Vera) because r1 and v4
+          Vera#2 concludes honest(Pell) because i2 and v3
+          Vera#2 concludes honest(Fenn) because i3 and v4
+          Vera#2 concludes not (murderer = Fenn) because v4 and f1
+    r2 @ 185: tell(Dora, Vera#2, s2)              # "Madam said it was a game, to tease you, miss"
+          Vera#2 concludes murderer = Imogen because r2 and s3
+    r3 @ 190: announce(Vera#2, murderer = Imogen)
+
+  invariant:
+    murderer = Imogen
+
+  expect at d3:
+    Imogen knows (Ambrose believes bigamy)
+    not (Ambrose believes (Imogen believes (Ambrose believes bigamy)))
+  expect at v0:
+    Vera#2 believes murderer = Fenn                # what she carried back: wrong, but honestly come by
+    Vera#2 believes not honest(Pell)
+    Vera#2 believes not honest(Fenn)
+    not (Vera#1 believes murderer = Fenn)          # the other Vera hasn't worked it out yet
+  expect at v4:
+    Pell believes on_stair(Vera)
+    Fenn believes on_stair(Vera)
+    not on_stair(Vera#1)
+    Vera#2 believes not (Fenn believes on_stair(Vera))   # she thinks she is unseen
+    Fenn believes (Vera believes not (Fenn believes on_stair(Vera)))   # and he knows she thinks so
+  expect at s3:
+    Ambrose believes space.at(Dora) = study
+    Vera#2 believes space.at(Dora) = study
+    space.at(Imogen) = study
+  expect at s6:
+    Vera#1 believes space.at(Imogen) = library     # the killer's alibi is the detective
+    space.at(Imogen) = study
+  expect at f2:
+    Fenn believes on_stair(Vera)                   # why he stayed: Vera's own visit
+  expect at i3:
+    Vera#1 believes not honest(Pell)
+    Vera#1 believes not honest(Fenn)
+  expect at i4:
+    Fenn believes not honest(Vera)                 # each sure the other is lying, both honest
+    honest(Fenn) and honest(Vera) and honest(Pell)
+  expect at i7:
+    Vera#1 believes murderer = Fenn
+  expect at r1:
+    Vera#2 believes honest(Pell)
+    Vera#2 believes not (murderer = Fenn)
+  expect at r3:
+    Fenn knows murderer = Imogen
+    Pell knows murderer = Imogen
+    Dora knows murderer = Imogen
+
+# The novel. The reader follows Vera through the first night, then goes back
+# with her. Ken checks that each false trail really misleads, and that the
+# truth is never ruled out before it is told.
+world Reading about Tale
+  agent Narrator sees all of Tale
+  agent Reader
+
+  timeline:
+    # 1. The Candle: the demonstration, the quarrel, the household scattering.
+    ch1: tell(Narrator, Reader, d1) then tell(Narrator, Reader, d2) then tell(Narrator, Reader, d4) then tell(Narrator, Reader, d5)
+    # 2. The Library, as Vera lived it: Lady Hale's headache powder, the atlas, a cough.
+    ch2: tell(Narrator, Reader, d6 as seen by Vera) then tell(Narrator, Reader, d8) then tell(Narrator, Reader, s1) then tell(Narrator, Reader, s5) then tell(Narrator, Reader, s6 as seen by Vera)
+    # 3. Two Glasses
+    ch3: tell(Narrator, Reader, b1)
+    # 4. Two Liars: the butler and the astronomer both put Vera on the stair.
+    ch4: tell(Narrator, Reader, i1) then tell(Narrator, Reader, i2) then tell(Narrator, Reader, i3) then tell(Narrator, Reader, i4)
+           Reader concludes not honest(Pell) because i2
+           Reader concludes not honest(Fenn) because i3
+    # 5. Five to Midnight: the darkroom, and the Escapement.
+    ch5: tell(Narrator, Reader, i5) then tell(Narrator, Reader, i7) then tell(Narrator, Reader, x1)
+           Reader concludes murderer = Fenn because d2 and b1 and i7
+    # 6. Ten O'Clock, Again: the reader goes back with her.
+    ch6: tell(Narrator, Reader, v0) then tell(Narrator, Reader, v1) then tell(Narrator, Reader, v3 as seen by Vera#2) then tell(Narrator, Reader, v4 as seen by Vera#2) then tell(Narrator, Reader, s3 as seen by Vera#2)
+           Reader concludes honest(Pell) because v3
+           Reader concludes honest(Fenn) because v4
+           Reader concludes not (murderer = Fenn) because v4
+           Reader concludes murderer = Dora because s3
+    # 7. Shawl and Cap
+    ch7: tell(Narrator, Reader, r1) then tell(Narrator, Reader, r2) then tell(Narrator, Reader, r3)
+           Reader concludes not (murderer = Dora) because r2
+           Reader concludes murderer = Imogen because r3
+    # 8. The Second Hand: why Fenn stayed at his telescope, and the dose.
+    ch8: tell(Narrator, Reader, f1 as seen by Fenn) then tell(Narrator, Reader, f2) then tell(Narrator, Reader, s4)
+
+  expect at ch4:
+    Reader believes not honest(Pell)           # the reader takes the detective's side
+  expect at ch5:
+    Reader believes murderer = Fenn              # the first false trail
+  expect at ch6:
+    Reader believes honest(Pell)               # the impossible witness was right
+    Reader believes murderer = Dora              # the second false trail, made by the cap
+  expect throughout ch1 .. ch6:
+    possible for Reader: murderer = Imogen       # the twist is fair
+  expect at ch7:
+    Reader knows murderer = Imogen

@@ -1,0 +1,34 @@
+# expect-ok
+# `ken limits`: on Tuesday Alice must know she has met Bob, and cannot know that he
+# met Mallory on Monday (she believes he didn't). Carol, who heard Bob say so, knows
+# that he did; Dan knows better than Bob's boast, and still knows Bob believes it.
+agent Alice, Bob, Mallory, Carol, Dan
+fact met(Agent, Agent): bool = false
+fact rich(Agent): bool = false
+
+action meet(x: Agent, y: Agent)
+  effect:  met(x, y) = true
+  seen by: x, y
+action boast(x: Agent, content)
+  needs:   honest(x) => x believes content
+  seen by: x, Carol, Dan
+
+timeline:
+  start:
+    seen by: Dan
+    seen by: every a where a != Dan hiding rich(Dan)
+  mon: meet(Bob, Mallory)
+  tue: meet(Alice, Bob)
+  wed: boast(Bob, met(Bob, Mallory))
+  thu: meet(Bob, Dan)
+        Bob concludes rich(Dan) because thu
+  fri: boast(Bob, rich(Dan))
+
+expect at tue:
+  Alice knows met(Alice, Bob)
+  Alice believes not met(Bob, Mallory)
+expect at wed:
+  Carol knows (Bob knows met(Bob, Mallory))
+expect at fri:
+  Dan knows not rich(Dan)
+  Dan knows (Bob believes rich(Dan))              # heard him say it

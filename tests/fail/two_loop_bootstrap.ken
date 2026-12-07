@@ -1,0 +1,23 @@
+# expect-error: bootstrap paradox
+# Two travellers, each of whom learns the code only from the other's later self.
+# Neither loop is closed on itself, but together they have no origin.
+time travel: fixed
+agent Ada, Ben
+agent Ada#2 is Ada#1 at e9
+agent Ben#2 is Ben#1 at e8
+type Digit = 0 .. 9
+fact code: Digit
+action arrive(x: Agent)
+  seen by: x
+action enter_box(x: Agent)
+  seen by: x
+timeline:
+  start:
+    code = 7
+    seen by: everyone hiding code
+  e1: arrive(Ada#2)
+  e2: arrive(Ben#2)
+  e3: tell(Ada#2, Ben#1, code = 7)
+  e4: tell(Ben#2, Ada#1, code = 7)
+  e8: enter_box(Ben#1)
+  e9: enter_box(Ada#1)

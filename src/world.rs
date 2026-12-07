@@ -41,6 +41,12 @@ pub struct FactInfo {
     pub domain: Option<Vec<Value>>,
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct SlotLayout {
+    pub base: usize,
+    pub doms: Vec<Vec<Value>>,
+}
+
 #[derive(Clone, Debug)]
 pub struct SlotInfo {
     pub fact: String,
@@ -155,6 +161,15 @@ pub struct SegmentInfo {
     pub span: Span,
 }
 
+/// A chapter of the telling, compiled: the steps it shows, through whose eyes.
+#[derive(Clone, Debug)]
+pub struct ChapterInfo {
+    pub label: String,
+    pub pov: Option<u32>,
+    pub steps: Vec<usize>,
+    pub line: usize,
+}
+
 #[derive(Debug)]
 pub struct World {
     pub id: usize,
@@ -170,12 +185,20 @@ pub struct World {
     pub facts: HashMap<String, FactInfo>,
     pub slots: Vec<SlotInfo>,
     pub slot_of: HashMap<(String, Vec<Value>), usize>,
+    /// per fact: its first slot and its parameters' domains (slots run in
+    /// mixed-radix order, first parameter outermost)
+    pub slot_layout: crate::kripke::FxMap<String, SlotLayout>,
     pub actions: HashMap<String, ActionInfo>,
     pub rules: Vec<RuleInfo>,
     pub steps: Vec<Step>,
     pub label_index: HashMap<String, usize>,
     pub expects: Vec<Expect>,
+    /// the order the story is told in (`telling:`), if given
+    pub telling: Vec<ChapterInfo>,
     pub segments: Vec<SegmentInfo>,
+    /// first-person narrators: agents of this world who start with what an agent of
+    /// another world saw and believed (`agent Narrator is Tale.Sheppard at end`)
+    pub narrators: Vec<SegmentInfo>,
     pub changeable: HashSet<String>,
     pub relevant: HashSet<usize>,
     pub honest_relevant: bool,
@@ -376,27 +399,42 @@ pub fn compile(
                 TimeRef::Event { label, .. } => label.clone(),
                 _ => return Err((0, "revises … from needs an event name".into())),
             };
+            // the base's whole timeline (a revised base has its copied events and its own)
+            let all: Vec<EventDecl> = raw[bi][libs.len()..]
+                .iter()
+                .filter_map(|d| match d {
+                    Decl::Timeline(evs) => Some(evs.clone()),
+                    _ => None,
+                })
+                .flatten()
+                .collect();
+            let cut = all.iter().position(|e| e.label == from_label).ok_or((
+                0,
+                format!("world '{}' has no event '{}'", base, from_label),
+            ))?;
+            let kept: Vec<EventDecl> = all[..=cut].to_vec();
+            // a traveller who arrived after the cut never arrives in this history
+            let named = |n: &str| {
+                fn mentions(e: &E, n: &str) -> bool {
+                    match &e.kind {
+                        ExprKind::Name(x) => x == n,
+                        ExprKind::Call(_, a) => a.iter().any(|x| mentions(x, n)),
+                        _ => false,
+                    }
+                }
+                kept.iter().any(|ev| ev.actions.iter().any(|c| c.args.iter().any(|a| mentions(a, n))))
+            };
+            let mut pushed = false;
             for d in &raw[bi][libs.len()..] {
                 match d {
-                    Decl::Timeline(evs) => {
-                        let mut kept = Vec::new();
-                        let mut found = false;
-                        for e in evs {
-                            kept.push(e.clone());
-                            if e.label == from_label {
-                                found = true;
-                                break;
-                            }
+                    Decl::Timeline(_) => {
+                        if !pushed {
+                            ds.push(Decl::Timeline(kept.clone()));
+                            pushed = true;
                         }
-                        if !found {
-                            return Err((
-                                0,
-                                format!("world '{}' has no event '{}'", base, from_label),
-                            ));
-                        }
-                        ds.push(Decl::Timeline(kept));
                     }
-                    Decl::Expect(_) => {}
+                    Decl::Expect(_) | Decl::Telling(_) => {}
+                    Decl::Segment { name: sn, .. } if !named(sn) => {}
                     other => {
                         if !is_prelude_decl(other) {
                             ds.push(other.clone())
@@ -481,17 +519,20 @@ fn compile_world(
         facts: HashMap::new(),
         slots: vec![],
         slot_of: HashMap::new(),
+        slot_layout: Default::default(),
         actions: HashMap::new(),
         rules: vec![],
         steps: vec![],
         label_index: HashMap::new(),
         expects: vec![],
         segments: vec![],
+        narrators: vec![],
         changeable: HashSet::new(),
         relevant: HashSet::new(),
         honest_relevant: false,
         uses: vec![],
         lint: vec![],
+        telling: vec![],
     };
     w.groups.insert("Agent".into(), vec![]);
     let mut taken: HashMap<String, &'static str> = HashMap::new();
@@ -617,6 +658,27 @@ fn compile_world(
                 None => id,
             };
             let base = sn.split('#').next().unwrap().to_string();
+            if ow != id && !sn.contains('#') && !w.agent_names.contains_key(&base) {
+                // a first-person narrator of another world
+                claim(sn, "an agent", span.line)?;
+                let ix = w.agents.len() as u32;
+                w.agents.push(AgentInfo {
+                    name: sn.clone(),
+                    mode: Mode::Person,
+                    sees_all_of: None,
+                    person: None,
+                });
+                w.agent_names.insert(sn.clone(), ix);
+                w.groups.get_mut("Agent").unwrap().push(ix);
+                w.narrators.push(SegmentInfo {
+                    agent: ix,
+                    origin_world: ow,
+                    origin_agent: origin.clone(),
+                    at: at.clone(),
+                    span: *span,
+                });
+                continue;
+            }
             let base_ix = *w.agent_names.get(&base).ok_or((
                 span.line,
                 format!("segment '{}' needs an agent '{}' in this world", sn, base),
@@ -687,11 +749,17 @@ fn compile_world(
                 needs,
                 effects,
                 seen_by,
+                seen_lines,
                 unseen,
                 span,
             } => {
                 if let Some(items) = seen_by {
-                    lint_seen_by(items, span.line, &mut w.lint);
+                    // one line at a time: a later line refines earlier ones
+                    let mut at = 0;
+                    for n in seen_lines {
+                        lint_seen_by(&items[at..at + n], span.line, &mut w.lint);
+                        at += n;
+                    }
                 }
                 if w.actions.contains_key(an) {
                     continue;
@@ -759,11 +827,13 @@ fn compile_world(
     for fname in fact_names {
         let f = w.facts[&fname].clone();
         let mut combos: Vec<Vec<Value>> = vec![vec![]];
+        let mut layout = SlotLayout { base: w.slots.len(), doms: vec![] };
         for pt in &f.params {
             let dom = domain_of(&w, pt).ok_or((
                 0,
                 format!("fact '{}' has a parameter with no finite domain", fname),
             ))?;
+            layout.doms.push(dom.clone());
             let mut next = vec![];
             for c in &combos {
                 for v in &dom {
@@ -778,6 +848,7 @@ fn compile_world(
             Some(d) => d.clone(),
             None => domain_of(&w, &f.ty).unwrap_or_default(),
         };
+        w.slot_layout.insert(fname.clone(), layout);
         for args in combos {
             let ix = w.slots.len();
             w.slot_of.insert((fname.clone(), args.clone()), ix);
@@ -789,6 +860,7 @@ fn compile_world(
         }
     }
     // timeline and expects
+    let mut tellings: Vec<Chapter> = vec![];
     for d in decls {
         match d {
             Decl::Timeline(evs) => {
@@ -907,12 +979,39 @@ fn compile_world(
                 }
             }
             Decl::Expect(e) => w.expects.push(e),
+            Decl::Telling(chs) => tellings.extend(chs),
             _ => {}
         }
     }
     if w.steps.is_empty() {
         w.label_index.insert("start".into(), 0);
         w.steps.push(Step::empty_start(Span::default()));
+    }
+    for ch in tellings {
+        if w.telling.iter().any(|c| c.label == ch.label) {
+            return Err((ch.span.line, format!("chapter '{}' is told twice", ch.label)));
+        }
+        let pov = match &ch.pov {
+            Some(a) => Some(*w.agent_names.get(a).ok_or((
+                ch.span.line,
+                format!("chapter '{}' is told through '{}', who isn't an agent", ch.label, a),
+            ))?),
+            None => None,
+        };
+        let mut steps = vec![];
+        for e in &ch.events {
+            let &t = w.label_index.get(e).ok_or((
+                ch.span.line,
+                format!("chapter '{}' tells '{}', which isn't an event", ch.label, e),
+            ))?;
+            steps.push(t);
+        }
+        w.telling.push(ChapterInfo {
+            label: ch.label.clone(),
+            pov,
+            steps,
+            line: ch.span.line,
+        });
     }
     for i in 0..w.steps.len() {
         let rs = reasons_of(&w, &w.steps[i]);
@@ -995,7 +1094,9 @@ fn lint_seen_by(items: &[SeenItem], line: usize, lint: &mut Vec<(usize, String)>
         return;
     }
     let last = &items[items.len() - 1];
-    let shaped = last
+    // `every a where … as …` names its own set, so nothing before it is in doubt
+    let shaped = matches!(last.who, Who::Agent(_))
+        && last
         .mods
         .iter()
         .any(|m| matches!(m, Modifier::As(_) | Modifier::Hiding(_)));
@@ -1259,7 +1360,7 @@ fn seen_exprs(s: &[SeenItem], out: &mut Vec<E>) {
     }
 }
 
-fn collect_reads(e: &E, out: &mut Vec<(String, Option<Vec<E>>)>) {
+pub(crate) fn collect_reads(e: &E, out: &mut Vec<(String, Option<Vec<E>>)>) {
     match &e.kind {
         ExprKind::Name(n) => out.push((n.clone(), Some(vec![]))),
         ExprKind::Qualified(_, n) => out.push((n.clone(), Some(vec![]))),
@@ -1290,5 +1391,21 @@ fn collect_reads(e: &E, out: &mut Vec<(String, Option<Vec<E>>)>) {
         ExprKind::At(a, _) => collect_reads(a, out),
         ExprKind::SeenAs { .. } => {}
         ExprKind::Int(_) | ExprKind::Bool(_) => {}
+    }
+}
+
+impl World {
+    /// The slot of `fact(args)`, without allocating: the slots of a fact are
+    /// laid out in mixed-radix order of its parameters' domains.
+    pub fn slot(&self, fact: &str, args: &[Value]) -> Option<usize> {
+        let l = self.slot_layout.get(fact)?;
+        if l.doms.len() != args.len() {
+            return None;
+        }
+        let mut ix = 0;
+        for (dom, a) in l.doms.iter().zip(args) {
+            ix = ix * dom.len() + dom.iter().position(|v| v == a)?;
+        }
+        Some(l.base + ix)
     }
 }

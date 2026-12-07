@@ -1,0 +1,45 @@
+# expect-ok
+# A traveller remembers what their earlier self saw before they arrived, can
+# give up a wrong conclusion they carried back, and knows that a sighting of
+# "Ada" was a sighting of them.
+time travel: fixed
+agent Ada, Ben
+agent Ada#2 is Ada#1 at e9
+fact lamp: bool = true
+fact culprit: Agent in Ada, Ben
+fact up(Agent): bool = false
+action douse(x: Agent)
+  effect:  lamp = false
+  seen by: x, Ada
+action arrive(x: Agent)
+  seen by: x
+action climb(x: Agent)
+  effect:  up(x) = true
+  seen by: x
+action confess(x: Agent)
+  needs:   culprit = x
+  seen by: everyone
+action enter_box(x: Agent)
+  seen by: x
+timeline:
+  start:
+    culprit = Ben
+    honest(Ben) = true
+    seen by: Ben
+    seen by: (Ada, Ada#2) hiding culprit hiding honest(Ben)
+  e1: douse(Ben)                         # before Ada#2 arrives: she remembers it
+  e2: arrive(Ada#2)
+  e3: climb(Ada#2)
+        seen by: Ada#2, Ben secretly
+  e4: tell(Ben, Ada#1, e3)               # "I saw you climb"
+        Ada#1 concludes not honest(Ben) because e4
+        Ada#1 concludes culprit = Ben because e4
+  e9: enter_box(Ada#1)
+  e10: tell(Ben, Ada#2, e3)              # the same account, now to the Ada who climbed
+         Ada#2 concludes honest(Ben) because e10 and e3
+  e11: confess(Ben)
+expect at e2:
+  Ada#2 knows not lamp                   # memory of e1
+  Ada#2 believes not honest(Ben)         # carried back
+expect at e10:
+  Ada#2 believes honest(Ben)             # given up

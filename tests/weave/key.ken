@@ -1,0 +1,23 @@
+# The Key: Ann hides a key, and Bob lies about it.
+
+agent Ann, Bob
+
+fact has_key(Agent): bool = false
+
+action take_key(x: Agent)
+  effect:  has_key(x) = true
+  seen by: x
+action feast()                                    # the whole house at table
+  seen by: everyone
+
+timeline:
+  start:
+    honest(Bob) = false
+    seen by: Bob
+    seen by: every a where a != Bob hiding honest(Bob)
+  k1: take_key(Ann)
+  feast: feast()
+  k2: tell(Bob, Ann, not has_key(Bob))
+
+expect at k1:
+  Ann knows has_key(Ann)

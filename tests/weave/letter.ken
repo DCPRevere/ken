@@ -1,0 +1,25 @@
+# The Letter: Dee writes to Bob, and Bob reads it at the feast.
+
+agent Bob, Dee
+
+fact letter_sent: bool = false
+
+action write(x: Agent)
+  effect:  letter_sent = true
+  seen by: x
+action feast()                                    # the whole house at table
+  seen by: everyone
+action read_letter(x: Agent)
+  needs:   letter_sent
+  seen by: x
+
+timeline:
+  start:
+    seen by: everyone
+  l1: write(Dee)
+  feast: feast()
+  l2: read_letter(Bob)
+
+expect at l2:
+  Bob knows letter_sent
+  not (Dee believes (Bob believes letter_sent))

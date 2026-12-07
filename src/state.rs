@@ -106,4 +106,27 @@ pub struct Run {
     pub diags: Vec<Diag>,
     pub conclusions: Vec<ConclRec>,
     pub seg_beliefs: HashMap<u32, Vec<(usize, Value)>>,
+    /// how people revised along the way, so a replay can revise the same way
+    pub revision: Revision,
+}
+
+/// Revision state a run builds up: who assumed unseen change when, whose testimony
+/// was withdrawn or set aside, and which conclusions were taken as change.
+#[derive(Clone, Default)]
+pub struct Revision {
+    pub revise: HashSet<(u32, usize)>,
+    pub distrust: HashSet<(u32, u32)>,
+    pub set_aside: HashSet<(u32, usize)>,
+    pub as_change: HashSet<CKey>,
+}
+
+impl Revision {
+    /// As if the agent had drawn no conclusions: testimony they set aside, or
+    /// withdrew from someone they concluded was dishonest, stands again.
+    pub fn without_conclusions_of(&self, a: u32) -> Revision {
+        let mut r = self.clone();
+        r.set_aside.retain(|(x, _)| *x != a);
+        r.distrust.retain(|(x, _)| *x != a);
+        r
+    }
 }

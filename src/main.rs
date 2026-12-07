@@ -5,17 +5,22 @@ mod bdd;
 mod check;
 mod engine;
 mod eval;
+mod fmt;
 mod foreign;
+mod how;
 mod json;
 mod kripke;
 mod lexer;
 mod libs;
+mod limits;
 mod mind;
 mod parser;
+mod reader;
 mod state;
 mod symbolic;
 mod tools;
 mod value;
+mod weave;
 mod world;
 
 use state::Level;
@@ -98,6 +103,15 @@ const USAGE: &str = "usage:
   ken timeline FILE [--html OUT.html]         who believes what, step by step
   ken mind     FILE AGENT [--at EVENT]        what one person knows, believes, suspects
                                               and wants at each step
+  ken limits   FILE [AGENT] [--at EVENT]      what the story forces each person to know,
+               [--about AGENT] [--all]        and what it forbids them from knowing
+  ken reader   FILE [--at CHAPTER] [--all]    what the reader knows, chapter by chapter,
+                                              told as the story's `telling:` gives it
+  ken how      FILE \"…\" [--by EVENT]          one new event that would make it true
+  ken weave    FILE FILE… [--out OUT.ken]     fit several stories into one world
+  ken init     [FILE]                         start a new story (default story.ken)
+  ken fmt      FILE… [--check]                tidy layout; never changes meaning
+  ken watch    [COMMAND] FILE [args]          rerun a command (default check) on save
 options: --given name=value,...  --engine auto|explicit|symbolic  --quiet  --world NAME
          --json   machine-readable output (one JSON object on stdout), for agents";
 
@@ -120,11 +134,19 @@ struct Opts {
     max: usize,
     json: bool,
     at: Option<String>,
+    about: Option<String>,
+    all: bool,
+    by: Option<String>,
+    out: Option<String>,
+    check_only: bool,
 }
 
 fn parse_args(args: &[String]) -> Result<Opts, ()> {
     let mut it = args.iter().peekable();
-    let cmds = ["check", "why", "who", "whatif", "suggest", "timeline", "mind"];
+    let cmds = [
+        "check", "why", "who", "whatif", "suggest", "timeline", "mind", "limits", "reader", "how",
+        "weave", "init", "fmt",
+    ];
     let cmd = match it.peek().map(|s| s.as_str()) {
         Some(c) if cmds.contains(&c) => {
             it.next();
@@ -146,6 +168,11 @@ fn parse_args(args: &[String]) -> Result<Opts, ()> {
         max: 5,
         json: false,
         at: None,
+        about: None,
+        all: false,
+        by: None,
+        out: None,
+        check_only: false,
     };
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -173,6 +200,11 @@ fn parse_args(args: &[String]) -> Result<Opts, ()> {
             "--after" => o.after = Some(it.next().ok_or(())?.clone()),
             "--json" => o.json = true,
             "--at" => o.at = Some(it.next().ok_or(())?.clone()),
+            "--about" => o.about = Some(it.next().ok_or(())?.clone()),
+            "--all" => o.all = true,
+            "--by" => o.by = Some(it.next().ok_or(())?.clone()),
+            "--out" | "-o" => o.out = Some(it.next().ok_or(())?.clone()),
+            "--check" => o.check_only = true,
             "--max" => o.max = it.next().ok_or(())?.parse().map_err(|_| ())?,
             "-h" | "--help" => return Err(()),
             p => o.pos.push(p.to_string()),
@@ -187,9 +219,19 @@ fn main() -> ExitCode {
         println!("ken {}", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
     }
+    if args.first().map(|s| s.as_str()) == Some("watch") {
+        return watch(&args[1..]);
+    }
     let Ok(o) = parse_args(&args) else {
         return usage();
     };
+    // commands on files that may not exist yet, or on several files
+    match o.cmd.as_str() {
+        "init" => return init(o.pos.first().map(|s| s.as_str()).unwrap_or("story.ken")),
+        "fmt" => return fmt_cmd(&o),
+        "weave" => return weave_cmd(&o),
+        _ => {}
+    }
     let Some(file) = o.pos.first().cloned() else {
         return usage();
     };
@@ -221,6 +263,15 @@ fn main() -> ExitCode {
         }
         "timeline" => timeline(&file, &src, &o),
         "mind" => mind_cmd(&file, &src, &o),
+        "limits" => limits_cmd(&file, &src, &o),
+        "reader" => reader_cmd(&file, &src, &o),
+        "how" => {
+            if o.pos.len() != 2 {
+                Err("`ken how` needs a file and a formula in quotes, e.g. `ken how story.ken \"Ann knows key\"`".into())
+            } else {
+                how::how(load, &file, &src, &o.given, &o.pos[1], o.by.as_deref(), o.max)
+            }
+        }
         _ => return usage(),
     };
     // commands that build their own JSON say so by starting with '{'
@@ -313,6 +364,34 @@ fn mind_cmd(file: &str, src: &str, o: &Opts) -> Result<String, String> {
         mind::json(&m, at).to_line()
     } else {
         mind::text(&m, at)
+    })
+}
+
+fn limits_cmd(file: &str, src: &str, o: &Opts) -> Result<String, String> {
+    if o.pos.len() > 2 {
+        return Err("`ken limits` takes a file and at most one agent".into());
+    }
+    let prog = load(file, src, &o.given)?;
+    let r = limits::limits(
+        &prog,
+        file,
+        o.pos.get(1).map(|s| s.as_str()),
+        o.world.as_deref(),
+        o.about.as_deref(),
+    )?;
+    let at = match &o.at {
+        Some(l) => Some(
+            r.labels
+                .iter()
+                .position(|x| x == l)
+                .ok_or(format!("no event '{}' in world '{}'", l, r.world))?,
+        ),
+        None => None,
+    };
+    Ok(match (o.json, at) {
+        (true, _) => limits::json(&r, at, o.all).to_line(),
+        (false, Some(t)) => limits::text_at(&r, t, o.all),
+        (false, None) => limits::text(&r, o.all),
     })
 }
 
@@ -409,3 +488,278 @@ fn run_check(file: &str, src: &str, o: &Opts) -> ExitCode {
         ExitCode::SUCCESS
     }
 }
+
+fn reader_cmd(file: &str, src: &str, o: &Opts) -> Result<String, String> {
+    if o.pos.len() != 1 {
+        return Err("`ken reader` takes just a file".into());
+    }
+    let r = reader::reader(load, file, src, &o.given)?;
+    if o.json {
+        return Ok(reader::json(&r).to_line());
+    }
+    match &o.at {
+        Some(l) => {
+            let k = r
+                .chapters
+                .iter()
+                .position(|c| &c.label == l)
+                .ok_or(format!("no chapter '{}' in the telling", l))?;
+            Ok(reader::text_at(&r, k))
+        }
+        None => Ok(reader::text(&r, o.all)),
+    }
+}
+
+const INIT: &str = r#"# A new story. Check it:       ken check FILE
+# What the reader learns:      ken reader FILE
+# What Cat can and can't know: ken limits FILE Cat
+
+agent Ann, Bob, Cat
+
+fact has_key(Agent): bool = false
+fact door_open: bool = false
+
+action take_key(x: Agent)
+  effect:  has_key(x) = true
+  seen by: x
+action open_door(x: Agent)
+  needs:   has_key(x)
+  effect:  door_open = true
+  seen by: everyone
+
+timeline:
+  start:
+    honest(Bob) = false
+    seen by: Bob
+    seen by: every a where a != Bob hiding honest(Bob)
+  e1: take_key(Ann)
+  e2: tell(Bob, Cat, not has_key(Ann))              # a lie
+  e3: open_door(Ann)                                # so Ann had it all along
+
+# the order the story is told in, and through whose eyes
+telling:
+  ch1 (Cat): start, e2
+  ch2 (Ann): e1, e3
+
+expect at e2:
+  Cat believes not has_key(Ann)
+  Ann knows has_key(Ann)
+expect at e3:
+  Cat knows has_key(Ann)
+"#;
+
+fn init(path: &str) -> ExitCode {
+    if std::path::Path::new(path).exists() {
+        eprintln!("error: {} already exists; pick another name", path);
+        return ExitCode::from(1);
+    }
+    match std::fs::write(path, INIT.replace("FILE", path)) {
+        Ok(()) => {
+            println!("wrote {}: three people, a key, and a lie. Try `ken check {}`.", path, path);
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("error: {}: {}", path, e);
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn fmt_cmd(o: &Opts) -> ExitCode {
+    if o.pos.is_empty() {
+        return usage();
+    }
+    let mut code = ExitCode::SUCCESS;
+    for f in &o.pos {
+        let src = match std::fs::read_to_string(f) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("error: {}: {}", f, e);
+                code = ExitCode::from(1);
+                continue;
+            }
+        };
+        match fmt::format_checked(&src) {
+            Ok(out) if out == src => {}
+            Ok(out) => {
+                if o.check_only {
+                    println!("{} needs formatting", f);
+                    code = ExitCode::from(1);
+                } else if let Err(e) = std::fs::write(f, out) {
+                    eprintln!("error: {}: {}", f, e);
+                    code = ExitCode::from(1);
+                } else {
+                    println!("formatted {}", f);
+                }
+            }
+            Err(e) => {
+                eprintln!("error: {}: {}", f, e);
+                code = ExitCode::from(1);
+            }
+        }
+    }
+    code
+}
+
+fn weave_cmd(o: &Opts) -> ExitCode {
+    if o.pos.len() < 2 {
+        eprintln!("error: `ken weave` needs at least two stories");
+        return ExitCode::from(2);
+    }
+    let mut inputs = vec![];
+    for f in &o.pos {
+        match std::fs::read_to_string(f) {
+            Ok(s) => inputs.push((f.clone(), s)),
+            Err(e) => {
+                eprintln!("error: {}: {}", f, e);
+                return ExitCode::from(2);
+            }
+        }
+    }
+    let woven = match weave::weave(&inputs) {
+        Ok(w) => w,
+        Err(e) => {
+            eprintln!("error: {}", e);
+            return ExitCode::from(1);
+        }
+    };
+    if !woven.conflicts.is_empty() {
+        eprintln!("The stories don't fit together as written:");
+        for c in &woven.conflicts {
+            eprintln!("  - {}", c);
+        }
+        return ExitCode::from(1);
+    }
+    // check the woven story where it will live, so libraries resolve
+    let target = o.out.clone().unwrap_or_else(|| {
+        std::path::Path::new(&o.pos[0])
+            .with_file_name("woven.ken")
+            .to_string_lossy()
+            .into_owned()
+    });
+    let mut report = String::new();
+    for n in &woven.notes {
+        report.push_str(&format!("  {}\n", n));
+    }
+    let ok = match load(&target, &woven.text, &o.given) {
+        Err(e) => {
+            report.push_str(&format!("  the woven story doesn't load: {}\n", e));
+            false
+        }
+        Ok(prog) => {
+            let r = check::Checker::new(&prog, o.engine).check();
+            let errors: Vec<&state::Diag> = r.diags.iter().filter(|d| d.level == Level::Error).collect();
+            report.push_str(&format!(
+                "  checked: {} expectation(s) hold, {} failed; {} error(s)\n",
+                r.passed,
+                r.failed,
+                errors.len()
+            ));
+            for d in &errors {
+                let from = woven
+                    .expect_lines
+                    .iter()
+                    .find(|(a, b, _)| d.line >= *a && d.line <= *b)
+                    .map(|x| format!("{}'s ", x.2))
+                    .unwrap_or_default();
+                let at = d.at.as_deref().map(|a| format!(" [@ {}]", a)).unwrap_or_default();
+                report.push_str(&format!("    {}line {}{}: {}\n", from, d.line, at, d.msg));
+            }
+            errors.is_empty()
+        }
+    };
+    match &o.out {
+        Some(out) => {
+            if let Err(e) = std::fs::write(out, &woven.text) {
+                eprintln!("error: {}: {}", out, e);
+                return ExitCode::from(1);
+            }
+            print!("wrote {}\n{}", out, report);
+        }
+        None => {
+            print!("{}", woven.text);
+            eprint!("{}", report);
+        }
+    }
+    if ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
+}
+
+/// The files a story reads: itself and the libraries it `use`s by path, recursively.
+fn watched_files(file: &str) -> Vec<std::path::PathBuf> {
+    let mut out: Vec<std::path::PathBuf> = vec![];
+    let mut todo = vec![std::path::PathBuf::from(file)];
+    while let Some(p) = todo.pop() {
+        if out.contains(&p) {
+            continue;
+        }
+        if let Ok(src) = std::fs::read_to_string(&p) {
+            let dir = p.parent().map(|d| d.to_path_buf()).unwrap_or_default();
+            for l in src.lines() {
+                let t = l.trim_start();
+                if let Some(rest) = t.strip_prefix("use \"") {
+                    if let Some(path) = rest.split('"').next() {
+                        todo.push(dir.join(path));
+                    }
+                }
+            }
+        }
+        out.push(p);
+    }
+    out
+}
+
+fn mtimes(files: &[std::path::PathBuf]) -> Vec<Option<std::time::SystemTime>> {
+    files
+        .iter()
+        .map(|f| std::fs::metadata(f).and_then(|m| m.modified()).ok())
+        .collect()
+}
+
+/// `ken watch [COMMAND] FILE [args]`: run it, then again whenever the story (or a
+/// library it uses) is saved. `--runs N` stops after N runs.
+fn watch(args: &[String]) -> ExitCode {
+    let mut args: Vec<String> = args.to_vec();
+    let mut runs: Option<usize> = None;
+    if let Some(i) = args.iter().position(|a| a == "--runs") {
+        runs = args.get(i + 1).and_then(|n| n.parse().ok());
+        args.drain(i..(i + 2).min(args.len()));
+    }
+    let cmds = ["check", "why", "who", "whatif", "suggest", "timeline", "mind", "limits", "reader", "how"];
+    if !args.first().is_some_and(|a| cmds.contains(&a.as_str())) {
+        args.insert(0, "check".into());
+    }
+    let Some(file) = args.iter().skip(1).find(|a| !a.starts_with('-')).cloned() else {
+        return usage();
+    };
+    let Ok(exe) = std::env::current_exe() else {
+        eprintln!("error: can't find the ken executable to rerun");
+        return ExitCode::from(1);
+    };
+    let mut n = 0;
+    loop {
+        let files = watched_files(&file);
+        let before = mtimes(&files);
+        if runs.is_none() {
+            print!("\x1b[2J\x1b[H");
+        }
+        println!("ken watch: {} (ctrl-c to stop)", args.join(" "));
+        let _ = std::process::Command::new(&exe).args(&args).status();
+        n += 1;
+        if runs.is_some_and(|r| n >= r) {
+            return ExitCode::SUCCESS;
+        }
+        // wait for a save, then let the editor finish writing
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            if mtimes(&files) != before {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                break;
+            }
+        }
+    }
+}
+

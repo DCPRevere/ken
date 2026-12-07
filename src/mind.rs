@@ -370,7 +370,7 @@ fn mistaken(o: &Other) -> String {
     }
 }
 
-fn slot_name(prog: &Program, wid: usize, s: usize) -> String {
+pub fn slot_name(prog: &Program, wid: usize, s: usize) -> String {
     let sl = &prog.worlds[wid].slots[s];
     if sl.args.is_empty() {
         sl.fact.clone()

@@ -1,0 +1,29 @@
+# expect-ok
+# Two travellers whose knowledge feeds each other, with a real origin: Ada reads
+# the code herself, her later self tells Ben, and Ben's later self tells Ada.
+time travel: fixed
+agent Ada, Ben
+agent Ada#2 is Ada#1 at e9
+agent Ben#2 is Ben#1 at e8
+type Digit = 0 .. 9
+fact code: Digit
+action arrive(x: Agent)
+  seen by: x
+action read_code(x: Agent, c: Digit)
+  needs:   c = code
+  seen by: x
+action enter_box(x: Agent)
+  seen by: x
+timeline:
+  start:
+    code = 7
+    seen by: everyone hiding code
+  e1: arrive(Ada#2)
+  e2: arrive(Ben#2)
+  e3: tell(Ada#2, Ben#1, code = 7)
+  e4: tell(Ben#2, Ada#1, code = 7)
+  e5: read_code(Ada#1, 7)
+  e8: enter_box(Ben#1)
+  e9: enter_box(Ada#1)
+expect at e3:
+  Ben#1 believes code = 7

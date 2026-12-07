@@ -18,6 +18,9 @@ pub enum Constraint {
     Set(usize, Value),
 }
 
+/// How many replayed steps to keep (each is one model).
+const PREFIX_CACHE: usize = 2048;
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Scen {
     Skip,
@@ -35,7 +38,7 @@ pub enum Scen {
     SetImg(u32, usize, Value),
 }
 
-#[derive(Debug, PartialEq, Eq, Hash)]
+#[derive(Debug)]
 pub struct EvScen {
     pub actions: Vec<ActionInst>,
     pub step: Option<usize>,
@@ -59,6 +62,61 @@ pub struct EvScen {
     pub revise: bool,
     /// imagined by a logician who didn't see this step: it happened, out of their sight
     pub unseen_by: Option<u32>,
+    /// the hash of the fields above, worked out once (0: not yet)
+    pub hash: std::cell::Cell<u64>,
+}
+
+use std::hash::{Hash as _, Hasher as _};
+
+impl EvScen {
+    fn fields_hash(&self) -> u64 {
+        let h = self.hash.get();
+        if h != 0 {
+            return h;
+        }
+        let mut st = crate::kripke::Fx::default();
+        (
+            &self.actions,
+            self.step,
+            &self.keep_secret,
+            &self.naive,
+            self.filtered,
+            &self.extra_pre,
+            self.lenient,
+            self.ignore_needs,
+            self.at,
+            self.revise,
+            self.unseen_by,
+        )
+            .hash(&mut st);
+        let h = st.finish().max(1);
+        self.hash.set(h);
+        h
+    }
+}
+
+impl PartialEq for EvScen {
+    fn eq(&self, o: &Self) -> bool {
+        std::ptr::eq(self, o)
+            || (self.fields_hash() == o.fields_hash()
+                && self.actions == o.actions
+                && self.step == o.step
+                && self.keep_secret == o.keep_secret
+                && self.naive == o.naive
+                && self.filtered == o.filtered
+                && self.extra_pre == o.extra_pre
+                && self.lenient == o.lenient
+                && self.ignore_needs == o.ignore_needs
+                && self.at == o.at
+                && self.revise == o.revise
+                && self.unseen_by == o.unseen_by)
+    }
+}
+impl Eq for EvScen {}
+impl std::hash::Hash for EvScen {
+    fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+        h.write_u64(self.fields_hash());
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -89,6 +147,19 @@ impl View {
     }
 }
 
+/// `ken reader`: the agent who stands for the reader, and how each step that is told
+/// is shown to them: `Some(pov)` as that character saw it, `None` plainly. Steps that
+/// aren't in `told` are never shown. Set per thread by the command; read by `Runner::new`.
+pub struct ReaderCfg {
+    pub world: usize,
+    pub agent: u32,
+    pub told: HashMap<usize, Option<u32>>,
+}
+
+thread_local! {
+    pub static READER: std::cell::RefCell<Option<Rc<ReaderCfg>>> = const { std::cell::RefCell::new(None) };
+}
+
 pub struct Runner<'a> {
     pub prog: &'a Program,
     pub wid: usize,
@@ -109,6 +180,30 @@ pub struct Runner<'a> {
     pub blind: std::cell::RefCell<HashSet<(u32, usize)>>,
     /// conclusions left out from the start, for "why" questions
     pub pre_disabled: std::cell::RefCell<HashSet<CKey>>,
+    /// (listener, actions): accounts of this world's events adopted at this step, whose
+    /// plain effects the listener takes on
+    pub told_effects: std::cell::RefCell<Vec<(u32, Vec<ActionInst>)>>,
+    /// every such account: (step, listener, teller, actions), so that rebuilding a
+    /// model from the start (after a retraction or new distrust) keeps them
+    pub told_log: std::cell::RefCell<Vec<(usize, u32, u32, Vec<ActionInst>)>>,
+    /// (segment, the person's first segment, step it first takes part in): before then,
+    /// the traveller remembers what their earlier self saw
+    pub seg_memory: Vec<(u32, u32, usize)>,
+    /// (traveller, slot): beliefs carried back that the traveller has since given up
+    pub dropped_carried: std::cell::RefCell<HashSet<(u32, usize)>>,
+    /// what the last call to `revise_carried` gave up
+    last_carried: std::cell::RefCell<Vec<usize>>,
+    /// replays: the model after each step, keyed by everything that shapes the
+    /// replay up to that step (see `prefix_key`), so a replay resumes where an
+    /// earlier one with the same past left off
+    prefix: std::cell::RefCell<HashMap<u64, Rc<Model>>>,
+    /// for each agent, the first step at which they might say something (so their
+    /// being distrusted can't matter before it); None: can't tell, assume the start
+    first_said: Option<HashMap<u32, usize>>,
+    /// beliefs about other worlds, for checking a narrator's honesty in preconditions
+    needs_foreign: std::cell::RefCell<Rc<ForeignMap>>,
+    /// `ken reader`: who stands for the reader, and what they are shown
+    reader: Option<Rc<ReaderCfg>>,
 }
 
 pub struct InitState {
@@ -164,7 +259,89 @@ impl<'a> Runner<'a> {
             as_change: Default::default(),
             blind: Default::default(),
             pre_disabled: Default::default(),
+            told_effects: Default::default(),
+            told_log: Default::default(),
+            seg_memory: Self::seg_memory(&prog.worlds[wid]),
+            dropped_carried: Default::default(),
+            last_carried: Default::default(),
+            prefix: Default::default(),
+            first_said: Self::first_said(prog, wid),
+            needs_foreign: Default::default(),
+            reader: READER.with(|r| r.borrow().clone().filter(|c| c.world == wid)),
         }
+    }
+
+    /// The first step at which each agent speaks (is the first argument of a saying).
+    /// None when that can't be read off the timeline: a speaker given by an
+    /// expression, or rules that might trigger sayings.
+    fn first_said(prog: &Program, wid: usize) -> Option<HashMap<u32, usize>> {
+        let world = &prog.worlds[wid];
+        if !world.rules.is_empty() {
+            return None;
+        }
+        let saying = |name: &str| -> bool {
+            world.actions.get(name).is_some_and(|info| {
+                matches!(info.params.first(), Some((_, Ty::Group(_))))
+                    && info.params.iter().any(|(n, t)| n == "content" && *t == Ty::Content)
+            })
+        };
+        let mut out: HashMap<u32, usize> = HashMap::new();
+        for (t, st) in world.steps.iter().enumerate() {
+            for c in &st.actions {
+                if !saying(&c.name) {
+                    continue;
+                }
+                let ExprKind::Name(n) = &c.args.first()?.kind else { return None };
+                let &x = world.agent_names.get(n)?;
+                // a segment speaks as its person, and is distrusted as either
+                let base = world.agents[x as usize].person.unwrap_or(x);
+                for (y, info) in world.agents.iter().enumerate() {
+                    if y as u32 == x || y as u32 == base || info.person == Some(base) {
+                        out.entry(y as u32).or_insert(t);
+                    }
+                }
+            }
+        }
+        Some(out)
+    }
+
+    /// For each traveller: the first step they take part in. Until then they lived
+    /// through the same events as their earlier self, and remember them that way.
+    fn seg_memory(world: &World) -> Vec<(u32, u32, usize)> {
+        let mut out = vec![];
+        for s in &world.segments {
+            let info = &world.agents[s.agent as usize];
+            let Some(base) = info.person else { continue };
+            let names = |e: &E| matches!(&e.kind, ExprKind::Name(n) if *n == info.name);
+            let arrival = world
+                .steps
+                .iter()
+                .position(|st| st.actions.iter().any(|c| c.args.iter().any(names)));
+            if let Some(t) = arrival {
+                out.push((s.agent, base, t));
+            }
+        }
+        out
+    }
+
+    /// The revision state built up so far.
+    pub fn revision(&self) -> Revision {
+        Revision {
+            revise: self.revise.borrow().clone(),
+            distrust: self.distrust.borrow().clone(),
+            set_aside: self.set_aside.borrow().clone(),
+            as_change: self.as_change.borrow().clone(),
+        }
+    }
+
+    /// Revise the way an earlier run did (for replays that ask what someone could
+    /// have worked out).
+    pub fn with_revision(self, r: &Revision) -> Self {
+        *self.revise.borrow_mut() = r.revise.clone();
+        *self.distrust.borrow_mut() = r.distrust.clone();
+        *self.set_aside.borrow_mut() = r.set_aside.clone();
+        *self.as_change.borrow_mut() = r.as_change.clone();
+        self
     }
 
     pub fn world(&self) -> &'a World {
@@ -250,6 +427,36 @@ impl<'a> Runner<'a> {
                 truth[slot] = Some(v);
             }
         }
+        // a traveller's facts that `start` doesn't mention (it was written before they
+        // existed, in the world being revised) start as their earlier self's
+        for ix in 0..truth.len() {
+            if truth[ix].is_some() {
+                continue;
+            }
+            let sl = &w.slots[ix];
+            let mut changed = false;
+            let args: Vec<Value> = sl
+                .args
+                .iter()
+                .map(|x| match x {
+                    Value::Agent(aw, i) if *aw as usize == self.wid => {
+                        match w.agents[*i as usize].person {
+                            Some(base) => {
+                                changed = true;
+                                Value::Agent(*aw, base)
+                            }
+                            None => x.clone(),
+                        }
+                    }
+                    other => other.clone(),
+                })
+                .collect();
+            if changed {
+                if let Some(&b) = w.slot_of.get(&(sl.fact.clone(), args)) {
+                    truth[ix] = truth[b].clone();
+                }
+            }
+        }
         let mut tv: Vec<Value> = Vec::with_capacity(w.slots.len());
         for (ix, t) in truth.iter().enumerate() {
             match t {
@@ -275,7 +482,7 @@ impl<'a> Runner<'a> {
         if let Some(items) = &start.seen_by {
             let tm = Model {
                 vals: vec![tv.clone().into()],
-                rel: vec![vec![vec![0]]; na],
+                rel: vec![vec![Rc::from([0u32].as_slice())]; na],
                 actual: 0,
             };
             let ev = self.ev(&tm);
@@ -293,6 +500,30 @@ impl<'a> Runner<'a> {
                     obs[a as usize] = Some(hidden);
                 }
             }
+        }
+        // the reader starts with what the opening shows them, or else with only what
+        // every character knows
+        if let Some(rc) = &self.reader {
+            let r = rc.agent as usize;
+            obs[r] = match rc.told.get(&0) {
+                Some(None) => Some(vec![]),
+                Some(Some(p)) => obs[*p as usize].clone(),
+                None => {
+                    let mut hidden: Vec<(usize, Option<usize>)> = vec![];
+                    for (a, o) in obs.iter().enumerate() {
+                        if a == r {
+                            continue;
+                        }
+                        match o {
+                            None => hidden.extend(w.relevant.iter().map(|&s| (s, None))),
+                            Some(h) => hidden.extend(h.iter().map(|&(s, _)| (s, None))),
+                        }
+                    }
+                    hidden.sort_unstable();
+                    hidden.dedup();
+                    Some(hidden)
+                }
+            };
         }
         // which relevant slots vary
         let mut varying: Vec<usize> = Vec::new();
@@ -358,7 +589,7 @@ impl<'a> Runner<'a> {
             worlds.push(v);
         }
         // relations from observation keys
-        let mut rel = vec![vec![Vec::new(); worlds.len()]; na];
+        let mut rel: Vec<Vec<Rc<[u32]>>> = vec![vec![Rc::from([].as_slice()); worlds.len()]; na];
         for a in 0..na {
             let mut classes: HashMap<Vec<Value>, Vec<u32>> = HashMap::new();
             let mut keys = Vec::with_capacity(worlds.len());
@@ -384,8 +615,11 @@ impl<'a> Runner<'a> {
                 classes.entry(key.clone()).or_default().push(wi as u32);
                 keys.push(key);
             }
+            // the worlds of one class share one successor list
+            let shared: HashMap<&Vec<Value>, Rc<[u32]>> =
+                classes.iter().map(|(k, v)| (k, Rc::from(v.as_slice()))).collect();
             for (wi, k) in keys.iter().enumerate() {
-                rel[a][wi] = classes[k].clone();
+                rel[a][wi] = shared[k].clone();
             }
         }
         let mut m = Model {
@@ -401,10 +635,17 @@ impl<'a> Runner<'a> {
             if bel.is_empty() {
                 continue;
             }
+            let dropped = self.dropped_carried.borrow();
             let cs: Vec<Constraint> = bel
                 .iter()
+                .filter(|(s, _)| !dropped.contains(&(*a, *s)))
                 .map(|(s, v)| Constraint::Slot(*s, v.clone()))
                 .collect();
+            drop(dropped);
+            if cs.is_empty() {
+                continue;
+            }
+
             m = self.private(&m, *a, cs)?;
         }
         Ok(m)
@@ -716,6 +957,50 @@ impl<'a> Runner<'a> {
                 }
             }
         }
+        // the reader sees a told step as its point-of-view character did, or plainly
+        if let Some(rc) = &self.reader {
+            if s.unseen_by.is_none() {
+                let none: Rc<[u32]> = Rc::from(vec![]);
+                out[rc.agent as usize] = match rc.told.get(&s.at) {
+                    None => None,
+                    Some(None) => Some(vec![View::Full { secret: false, known_to: none }]),
+                    Some(Some(p)) => out[*p as usize].as_ref().map(|vs| {
+                        vs.iter()
+                            .map(|v| match v {
+                                View::Full { .. } => View::Full { secret: false, known_to: none.clone() },
+                                View::Acts { acts, step_clauses, .. } => View::Acts {
+                                    acts: acts.clone(),
+                                    step_clauses: *step_clauses,
+                                    secret: false,
+                                    known_to: none.clone(),
+                                },
+                            })
+                            .collect()
+                    }),
+                };
+            }
+        }
+        for &(seg, base, arrival) in &self.seg_memory {
+            if s.at < arrival && out[seg as usize].is_none() {
+                if let Some(vs) = &out[base as usize] {
+                    // a memory: nobody else knows the traveller has it
+                    let none: Rc<[u32]> = Rc::from(vec![]);
+                    out[seg as usize] = Some(
+                        vs.iter()
+                            .map(|v| match v {
+                                View::Full { .. } => View::Full { secret: true, known_to: none.clone() },
+                                View::Acts { acts, step_clauses, .. } => View::Acts {
+                                    acts: acts.clone(),
+                                    step_clauses: *step_clauses,
+                                    secret: true,
+                                    known_to: none.clone(),
+                                },
+                            })
+                            .collect(),
+                    );
+                }
+            }
+        }
         {
             let blind = self.blind.borrow();
             if !blind.is_empty() {
@@ -749,7 +1034,11 @@ impl<'a> Runner<'a> {
             return vec![Scen::Skip];
         }
         let mut out = vec![Scen::Quiet(t)];
-        if world.agents[a as usize].mode == Mode::Logician {
+        // a logician always allows it; a person only when what they did notice (a
+        // bell a rule rings) makes no sense otherwise
+        let person_revising = world.agents[a as usize].mode == Mode::Person
+            && self.revise.borrow().contains(&(a, t));
+        if world.agents[a as usize].mode == Mode::Logician || person_revising {
             for inst in self.unseen_instances() {
                 out.push(Scen::Ev(Rc::new(EvScen {
                     actions: vec![inst],
@@ -763,6 +1052,7 @@ impl<'a> Runner<'a> {
                     ignore_needs: false,
                     at: t,
                     revise: false,
+                    hash: Default::default(),
                 })));
             }
         }
@@ -899,13 +1189,50 @@ impl<'a> Runner<'a> {
             .collect()
     }
 
+    /// Actions with every segment named as the person: `climb(Vera#2)` as `climb(Vera)`.
+    fn as_people(&self, acts: &[ActionInst]) -> Vec<ActionInst> {
+
+        acts.iter()
+            .map(|a| ActionInst {
+                name: a.name.clone(),
+                args: a
+                    .args
+                    .iter()
+                    .map(|v| match v {
+                        Value::Agent(aw, x) => {
+                            match self.prog.worlds[*aw as usize].agents[*x as usize].person {
+                                Some(base) => Value::Agent(*aw, base),
+                                None => v.clone(),
+                            }
+                        }
+                        _ => v.clone(),
+                    })
+                    .collect(),
+            })
+            .collect()
+    }
+
     fn trusts(&self, m: &Model, a: u32, x: &Value, w: u32) -> bool {
         if let Some((xw, xa)) = x.as_agent() {
-            if xw as usize == self.wid && self.distrust.borrow().contains(&(a, xa)) {
+            if xw as usize == self.wid
+                && self.distrust.borrow().contains(&(a, xa))
+                && !self.believes_honest(m, a, xa, w)
+            {
                 return false;
             }
         }
         self.trusts_raw(m, a, x, w)
+    }
+
+    /// Whether a has come to believe x honest after all, which restores trust.
+    fn believes_honest(&self, m: &Model, a: u32, xa: u32, w: u32) -> bool {
+        let world = self.world();
+        let Some(slot) = world.slot("honest", &[Value::Agent(self.wid as u16, xa)])
+        else {
+            return false;
+        };
+        let succ = m.succ(a, w);
+        !succ.is_empty() && succ.iter().all(|v| m.vals[*v as usize][slot] == Value::Bool(true))
     }
 
     fn trusts_raw(&self, m: &Model, a: u32, x: &Value, w: u32) -> bool {
@@ -919,9 +1246,7 @@ impl<'a> Runner<'a> {
         if xw as usize != self.wid {
             return true;
         }
-        let Some(&slot) = world
-            .slot_of
-            .get(&("honest".to_string(), vec![Value::Agent(xw, xa)]))
+        let Some(slot) = world.slot("honest", &[Value::Agent(xw, xa)])
         else {
             return true;
         };
@@ -936,6 +1261,26 @@ impl<'a> Runner<'a> {
 
     /// A person ignores testimony that tells them nothing new, and testimony that
     /// contradicts what they believe, unless it is news about something that can change.
+    /// Whether x is honest in the real world (everyone is, unless the story says not).
+    fn honest_in_fact(&self, m: &Model, x: u32) -> bool {
+        let world = self.world();
+        match world.slot("honest", &[Value::Agent(self.wid as u16, x)])
+        {
+            Some(slot) => m.vals[m.actual as usize][slot] != Value::Bool(false),
+            None => true,
+        }
+    }
+
+    /// a believes the content at w (in every world they consider possible).
+    fn holds_belief(&self, m: &Model, a: u32, w: u32, content: &Value) -> bool {
+        let Value::Formula(f) = content else {
+            return false;
+        };
+        let succ = m.succ(a, w);
+        let ev = self.ev(m);
+        !succ.is_empty() && succ.iter().all(|v| ev.truth(*v, &f.env, &f.expr).ok() == Some(true))
+    }
+
     fn contradicts_belief(&self, m: &Model, a: u32, w: u32, content: &Value) -> bool {
         let Value::Formula(f) = content else {
             return false;
@@ -1017,6 +1362,26 @@ impl<'a> Runner<'a> {
         }
     }
 
+    /// The other world a told formula is about, if any.
+    fn foreign_said(&self, content: &Value) -> Option<usize> {
+        let Value::Formula(f) = content else { return None };
+        let mut names = vec![];
+        crate::eval::fact_names_pub(&f.expr, &mut names);
+        let world = self.world();
+        for n in names {
+            if world.facts.contains_key(&n) || world.agent_names.contains_key(&n) {
+                continue;
+            }
+            for &o in &world.about {
+                let ow = &self.prog.worlds[o];
+                if ow.facts.contains_key(&n) || ow.agent_names.contains_key(&n) {
+                    return Some(o);
+                }
+            }
+        }
+        None
+    }
+
     /// A telling about an event: (speaker, event).
     fn told_event<'v>(&self, act: &'v ActionInst) -> Option<(&'v Value, &'v Rc<EventRef>)> {
         let i = self.content_index(&act.name)?;
@@ -1026,13 +1391,16 @@ impl<'a> Runner<'a> {
         }
     }
 
-    fn testimony(&self, m: &Model, a: u32, acts: &[ActionInst], w: u32) -> Vec<Value> {
+    fn testimony(&self, m: &Model, a: u32, acts: &[ActionInst], w: u32, skip: &[usize]) -> Vec<Value> {
         if self.world().agents[a as usize].mode != Mode::Person {
             return vec![];
         }
         let mut out = vec![];
-        for act in acts {
+        for (i, act) in acts.iter().enumerate() {
             if let Some((teller_v, content)) = self.said(act) {
+                if self.foreign_said(content).is_some() {
+                    continue; // about another world: kept in the listener's store
+                }
                 {
                     let teller = teller_v.as_agent();
                     let world = self.world();
@@ -1041,13 +1409,73 @@ impl<'a> Runner<'a> {
                             == world.agents[a as usize].person.unwrap_or(a)
                     };
                     let own = matches!(teller, Some((tw, x)) if tw as usize == self.wid && (x == a || (same_person(x) && x == a)));
-                    if !own && self.trusts(m, a, teller_v, w) && !self.contradicts_belief(m, a, w, content) {
+                    if !own && !skip.contains(&i) && self.trusts(m, a, teller_v, w) && !self.contradicts_belief(m, a, w, content) {
                         out.push(content.clone());
                     }
                 }
             }
         }
         out
+    }
+
+    /// A person imagined by someone else, at world w, who would find this reading of
+    /// the event impossible: what they hear or what it needs is false in everything
+    /// they believe, but could have changed. Like a real person who finds it impossible,
+    /// they take it as news of an unseen change (the real ones are found by trial, in
+    /// the step loop; imagined ones can't be, so they are found here).
+    fn surprised(
+        &self,
+        m: &Model,
+        a: u32,
+        w: u32,
+        acts: &[ActionInst],
+        extra_pre: &[Value],
+        ignore_needs: bool,
+    ) -> Result<bool, String> {
+        let succ = m.succ(a, w);
+        if succ.is_empty() {
+            return Ok(false);
+        }
+        let ev = self.ev(m);
+        let stuck = |env: &Env, e: &E| -> Result<bool, String> {
+            for &v in succ.iter() {
+                if ev.truth(v, env, e)? {
+                    return Ok(false);
+                }
+            }
+            Ok(self.change_literals(m, w, env, e).is_some())
+        };
+        for f in extra_pre {
+            if let Value::Formula(f) = f {
+                if stuck(&f.env, &f.expr)? {
+                    return Ok(true);
+                }
+            }
+        }
+        if ignore_needs {
+            return Ok(false);
+        }
+        let world = self.world();
+        for act in acts {
+            if self.said(act).is_some() {
+                continue;
+            }
+            let Some(info) = world.actions.get(&*act.name) else { continue };
+            if info.needs.is_empty() {
+                continue;
+            }
+            let env = self.action_env(act)?;
+            for n in &info.needs {
+                let mut parts = vec![];
+                split_and(n, &mut parts);
+                for p in &parts {
+                    if stuck(&env, p)? {
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+        Ok(false)
     }
 
     fn perceive_ev(&self, m: &Model, a: u32, s: &EvScen, w: u32) -> Result<Vec<Scen>, String> {
@@ -1102,13 +1530,34 @@ impl<'a> Runner<'a> {
                     naive.push(a);
                 }
             }
+            // checking a loop for an origin: an honest teller passes on only what they
+            // believe here, not what only the loop would have given them (a liar's
+            // words are an origin of their own)
+            let unfounded: Vec<usize> = if self.suppress.is_some() {
+                acts.iter()
+                    .enumerate()
+                    .filter(|(_, act)| match self.said(act) {
+                        Some((tv, content)) => matches!(tv.as_agent(), Some((tw, x)) if tw as usize == self.wid
+                            && self.honest_in_fact(m, x)
+                            && !self.holds_belief(m, x, w, content)),
+                        None => false,
+                    })
+                    .map(|(i, _)| i)
+                    .collect()
+            } else {
+                vec![]
+            };
             let acts = self.map_segments(&acts, a);
             let extra_pre = if self.set_aside.borrow().contains(&(a, s.at)) {
                 vec![]
             } else {
-                self.testimony(m, a, &acts, w)
+                self.testimony(m, a, &acts, w, &unfounded)
             };
             let lenient = self.world().agents[a as usize].mode == Mode::Person;
+            let (out_acts, out_pre) = (&acts, &extra_pre);
+            let revise = lenient
+                && (self.revise.borrow().contains(&(a, s.at))
+                    || (s.filtered && self.surprised(m, a, w, out_acts, out_pre, s.ignore_needs)?));
             out.push(Scen::Ev(Rc::new(EvScen {
                 actions: acts,
                 step,
@@ -1120,7 +1569,8 @@ impl<'a> Runner<'a> {
                 lenient,
                 ignore_needs: s.ignore_needs,
                 at: s.at,
-                revise: lenient && self.revise.borrow().contains(&(a, s.at)),
+                revise,
+                hash: Default::default(),
             })));
         }
         Ok(out)
@@ -1147,7 +1597,7 @@ impl<'a> Runner<'a> {
         let cs = Rc::new(cs);
         let mut sys = Sys {
             r: self,
-            views: HashMap::new(),
+            views: Default::default(),
         };
         let (m2, _) = product(&m, Scen::BelReal(agent, cs), &mut sys)?;
         Ok(contract(&m2))
@@ -1175,7 +1625,7 @@ impl<'a> Runner<'a> {
         }
         let mut sys = Sys {
             r: self,
-            views: HashMap::new(),
+            views: Default::default(),
         };
         let (m2, _) = product(m, Scen::ForgetReal(agent, slot), &mut sys)?;
         Ok(contract(&m2))
@@ -1311,15 +1761,14 @@ impl<'a> Runner<'a> {
                 env: f.env.clone(),
                 world: f.world,
             }));
+            let cs = self
+                .nest_constraints(&m, agent, b, &inner)
+                .unwrap_or_else(|| vec![Constraint::F(inner)]);
             let mut sys = Sys {
                 r: self,
-                views: HashMap::new(),
+                views: Default::default(),
             };
-            let (m2, _) = product(
-                &m,
-                Scen::NestReal(agent, b, Rc::new(vec![Constraint::F(inner)])),
-                &mut sys,
-            )?;
+            let (m2, _) = product(&m, Scen::NestReal(agent, b, Rc::new(cs)), &mut sys)?;
             m = contract(&m2);
         }
         Ok(m)
@@ -1357,7 +1806,11 @@ impl<'a> Runner<'a> {
         // preconditions in the actual world
         let mut broken = false;
         {
-            let ev = self.ev(m);
+            let fmap = self.needs_foreign.borrow().clone();
+            let ev = Ev {
+                foreign: Some(&fmap),
+                ..self.ev(m)
+            };
             for act in &actions {
                 let info = &world.actions[&*act.name];
                 let env = self.action_env(act)?;
@@ -1397,6 +1850,7 @@ impl<'a> Runner<'a> {
             ignore_needs: broken,
             at: t,
             revise: false,
+            hash: Default::default(),
         });
         let na = self.n_agents();
         let mut views = vec![None; na];
@@ -1405,7 +1859,7 @@ impl<'a> Runner<'a> {
         }
         let mut sys = Sys {
             r: self,
-            views: HashMap::new(),
+            views: Default::default(),
         };
         let (m2, nodes) =
             product(m, Scen::Ev(real), &mut sys).map_err(|e| format!("{}: {}", st.label, e))?;
@@ -1449,12 +1903,82 @@ impl<'a> Runner<'a> {
             }
             None => m2,
         };
+        let model = self.hear_speakers(&contract(&m3), &views)?;
         Ok(EventOut {
-            model: contract(&m3),
+            model,
             actual,
             views,
             triggered_errors,
         })
+    }
+
+    /// How a comes to think b believes `content`: b privately learns it, or, where a
+    /// thought b believed the opposite of something that can change, b has seen it
+    /// change. None when a thought b believed the opposite of something that can't.
+    fn nest_constraints(&self, m: &Model, a: u32, b: u32, content: &Value) -> Option<Vec<Constraint>> {
+        let Value::Formula(f) = content else {
+            return Some(vec![Constraint::F(content.clone())]);
+        };
+        let ev = self.ev(m);
+        let opposite = m.succ(a, m.actual).iter().any(|&w| {
+            let xs = m.succ(b, w);
+            !xs.is_empty() && xs.iter().all(|&u| ev.truth(u, &f.env, &f.expr).ok() == Some(false))
+        });
+        if !opposite {
+            return Some(vec![Constraint::F(content.clone())]);
+        }
+        self.change_literals(m, m.actual, &f.env, &f.expr)
+            .map(|sets| sets.into_iter().map(|(s, v)| Constraint::Set(s, v)).collect())
+    }
+
+    /// A person who hears someone they trust say something comes to think the speaker
+    /// believes it, even when they themselves know better and so ignore what was said.
+    /// If they thought the speaker believed the opposite about an unchangeable fact,
+    /// nothing changes.
+    fn hear_speakers(&self, m: &Model, views: &[Option<Vec<ActionInst>>]) -> Result<Model, String> {
+        let world = self.world();
+        let base = |x: u32| world.agents[x as usize].person.unwrap_or(x);
+        let any_said = views
+            .iter()
+            .flatten()
+            .any(|acts| acts.iter().any(|act| self.said(act).is_some()));
+        if !any_said {
+            return Ok(m.clone());
+        }
+        let mut m = m.clone();
+        for (a, v) in views.iter().enumerate() {
+            let a = a as u32;
+            let Some(acts) = v else { continue };
+            if world.agents[a as usize].mode != Mode::Person {
+                continue;
+            }
+            for act in acts {
+                let Some((tv, content)) = self.said(act) else { continue };
+                let Value::Formula(f) = content else { continue };
+                if self.foreign_said(content).is_some() {
+                    continue;
+                }
+                let Some((tw, x)) = tv.as_agent() else { continue };
+                if tw as usize != self.wid || base(x) == base(a) {
+                    continue;
+                }
+                if !self.trusts(&m, a, tv, m.actual) {
+                    continue;
+                }
+                if m.succ(a, m.actual).is_empty() {
+                    continue;
+                }
+                let _ = f;
+                let Some(cs) = self.nest_constraints(&m, a, x, content) else { continue };
+                let mut sys = Sys {
+                    r: self,
+                    views: Default::default(),
+                };
+                let (m2, _) = product(&m, Scen::NestReal(a, x, Rc::new(cs)), &mut sys)?;
+                m = contract(&m2);
+            }
+        }
+        Ok(m)
     }
 
     /// Rules fire in every world; their actions become part of the event. Actions a
@@ -1575,14 +2099,15 @@ impl<'a> Runner<'a> {
             }
             obs[v] = per;
         }
-        let mut rel = vec![vec![Vec::new(); m.n()]; na];
+        let mut rel: Vec<Vec<Rc<[u32]>>> = vec![Vec::with_capacity(m.n()); na];
         for a in 0..na {
             for v in 0..m.n() {
-                rel[a][v] = m.rel[a][v]
+                let l: Vec<u32> = m.rel[a][v]
                     .iter()
                     .copied()
                     .filter(|u| obs[*u as usize][a] == obs[v][a])
                     .collect();
+                rel[a].push(l.into());
             }
         }
         Ok(Model {
@@ -1626,6 +2151,67 @@ impl<'a> Runner<'a> {
             }
         }
         Ok(Some(env))
+    }
+
+    /// Listeners take on the plain effects of the accounts of events they accepted at
+    /// step t, unless they have since stopped trusting the teller.
+    fn take_told(&self, m: &Model, t: usize) -> Model {
+        let mut m = m.clone();
+        let log: Vec<(u32, u32, Vec<ActionInst>)> = self
+            .told_log
+            .borrow()
+            .iter()
+            .filter(|e| e.0 == t)
+            .map(|e| (e.1, e.2, e.3.clone()))
+            .collect();
+        for (a, x, acts) in log {
+            if self.distrust.borrow().contains(&(a, x)) {
+                continue;
+            }
+            let sets = self.plain_effects(&m, &acts);
+            if sets.is_empty() {
+                continue;
+            }
+            let cs = sets.into_iter().map(|(s, v)| Constraint::Set(s, v)).collect();
+            if let Ok(m2) = self.private(&m, a, cs) {
+                if !m2.succ(a, m2.actual).is_empty() {
+                    m = m2;
+                }
+            }
+        }
+        m
+    }
+
+    /// The effects of these actions whose values don't depend on any fact: what a
+    /// listener can take from an account of them without knowing more.
+    fn plain_effects(&self, m: &Model, acts: &[ActionInst]) -> Vec<(usize, Value)> {
+        let world = self.world();
+        let mut out: Vec<(usize, Value)> = vec![];
+        for act in acts {
+            let Some(info) = world.actions.get(&*act.name) else { continue };
+            let Ok(env) = self.action_env(act) else { continue };
+            let ev = self.ev(m);
+            for eff in &info.effects {
+                let plain = match &eff.value.kind {
+                    ExprKind::Int(_) | ExprKind::Bool(_) => true,
+                    ExprKind::Name(n) => {
+                        env.iter().any(|(k, _)| &**k == n.as_str()) || !world.facts.contains_key(n)
+                    }
+                    _ => false,
+                };
+                if !plain || eff.for_range.is_some() {
+                    continue;
+                }
+                let Ok(slot) = self.target_slot(&ev, m.actual, &env, &eff.target) else { continue };
+                let Ok(v) = ev.eval(m.actual, &env, &eff.value) else { continue };
+                if v == Value::Unknown {
+                    continue;
+                }
+                out.retain(|(s, _)| *s != slot);
+                out.push((slot, v));
+            }
+        }
+        out
     }
 
     pub fn apply_effects_pub(
@@ -1756,14 +2342,63 @@ impl<'a> Runner<'a> {
     }
 
     /// Replay from the start, applying all conclusions except the disabled ones.
+    /// What shapes a replay up to and including step k: the conclusions left out, the
+    /// testimony set aside, the steps people revised at, and the rest of the revision
+    /// state. Two replays with the same key have the same model after step k.
+    fn prefix_key(&self, k: usize, disabled: &HashSet<CKey>) -> u64 {
+        use std::hash::{Hash, Hasher};
+        fn upto<T: Ord + Clone + Hash>(xs: impl Iterator<Item = T>) -> Vec<T> {
+            let mut v: Vec<T> = xs.collect();
+            v.sort();
+            v
+        }
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        k.hash(&mut h);
+        upto(disabled.iter().filter(|c| c.0 <= k).cloned()).hash(&mut h);
+        upto(self.pre_disabled.borrow().iter().filter(|c| c.0 <= k).cloned()).hash(&mut h);
+        upto(self.as_change.borrow().iter().filter(|c| c.0 <= k).cloned()).hash(&mut h);
+        upto(self.set_aside.borrow().iter().filter(|x| x.1 <= k).copied()).hash(&mut h);
+        upto(self.revise.borrow().iter().filter(|x| x.1 <= k).copied()).hash(&mut h);
+        upto(self.blind.borrow().iter().filter(|x| x.1 <= k).copied()).hash(&mut h);
+        // distrusting someone matters only once they have said something
+        let spoke = |x: u32| match &self.first_said {
+            Some(f) => f.get(&x).is_some_and(|&t| t <= k),
+            None => true,
+        };
+        upto(self.distrust.borrow().iter().copied().filter(|(_, x)| spoke(*x))).hash(&mut h);
+        upto(self.dropped_carried.borrow().iter().copied()).hash(&mut h);
+        for e in self.told_log.borrow().iter().filter(|e| e.0 <= k) {
+            (e.0, e.1, e.2).hash(&mut h);
+            e.3.hash(&mut h);
+        }
+        (Rc::as_ptr(&*self.needs_foreign.borrow()) as usize).hash(&mut h);
+        h.finish()
+    }
+
     pub fn simulate(
         &self,
         upto: usize,
         disabled: &HashSet<CKey>,
         include_last: bool,
     ) -> Result<Model, String> {
-        let mut m = self.initial()?;
-        for t in 0..=upto {
+        // resume from the latest step an earlier replay with the same past reached
+        let last_full = if include_last { Some(upto) } else { upto.checked_sub(1) };
+        let mut from = None;
+        if let Some(lf) = last_full.filter(|_| std::env::var("KEN_NOCACHE").is_err()) {
+            let cache = self.prefix.borrow();
+            for k in (0..=lf).rev() {
+                if let Some(m) = cache.get(&self.prefix_key(k, disabled)) {
+                    from = Some((k, m.clone()));
+                    break;
+                }
+            }
+        }
+        let (mut m, first) = match from {
+            Some((k, m)) if k == upto => return Ok((*m).clone()),
+            Some((k, m)) => ((*m).clone(), k + 1),
+            None => (self.initial()?, 0),
+        };
+        for t in first..=upto {
             let (views, actual) = if t > 0 {
                 let out = self.apply_event(&m, t, None)?;
                 m = out.model;
@@ -1771,6 +2406,7 @@ impl<'a> Runner<'a> {
             } else {
                 (vec![None; self.n_agents()], vec![])
             };
+            m = self.take_told(&m, t);
             m = self.notice(&m, t)?.0;
             if t == upto && !include_last {
                 break;
@@ -1795,8 +2431,107 @@ impl<'a> Runner<'a> {
             for (a, slot) in self.forgotten_facts(&m, t)? {
                 m = self.forget(&m, a, slot)?;
             }
+            let key = self.prefix_key(t, disabled);
+            let mut cache = self.prefix.borrow_mut();
+            if cache.len() >= PREFIX_CACHE {
+                cache.clear();
+            }
+            cache.insert(key, Rc::new(m.clone()));
         }
         Ok(m)
+    }
+
+    /// The model after every step, replayed once (for questions asked at every step).
+    pub fn simulate_all(&self, disabled: &HashSet<CKey>) -> Result<Vec<Model>, String> {
+        let mut out = vec![];
+        let mut m = self.initial()?;
+        for t in 0..self.world().steps.len() {
+            let (views, actual) = if t > 0 {
+                let o = self.apply_event(&m, t, None)?;
+                m = o.model;
+                (o.views, o.actual)
+            } else {
+                (vec![None; self.n_agents()], vec![])
+            };
+            m = self.take_told(&m, t);
+            m = self.notice(&m, t)?.0;
+            for p in self.pending_conclusions(&m, t, &views, &actual)? {
+                if disabled.contains(&p.key) {
+                    continue;
+                }
+                let ev = self.ev(&m);
+                if ev.foreign_world(&p.formula)?.is_some() {
+                    continue;
+                }
+                let a = self.concl_agent(&m, &p)?;
+                let f = Value::Formula(Rc::new(FormulaVal {
+                    expr: p.formula.clone(),
+                    env: p.env.clone(),
+                    world: self.wid,
+                }));
+                let cs = self.concl_constraints(&m, &p.key, f);
+                m = self.private(&m, a, cs)?;
+            }
+            for (a, slot) in self.forgotten_facts(&m, t)? {
+                m = self.forget(&m, a, slot)?;
+            }
+            out.push(m.clone());
+        }
+        Ok(out)
+    }
+
+    /// First-person narrators start with what their character had seen of the other
+    /// world, and believed about it, at the given time.
+    fn narrator_memories(&self, diags: &mut Vec<Diag>) -> ForeignMap {
+        let world = self.world();
+        let mut fm = ForeignMap::new();
+        for n in &world.narrators {
+            let ow = &self.prog.worlds[n.origin_world];
+            let mut fail = |msg: String| {
+                diags.push(Diag {
+                    level: Level::Error,
+                    line: n.span.line,
+                    world: world.name.clone(),
+                    at: None,
+                    msg,
+                });
+            };
+            let Some(&oa) = ow.agent_names.get(&n.origin_agent) else {
+                fail(format!("world {} has no agent '{}'", ow.name, n.origin_agent));
+                continue;
+            };
+            let step = match &n.at {
+                TimeRef::Start => 0,
+                TimeRef::Event { label, .. } => match ow.label_index.get(label) {
+                    Some(s) => *s,
+                    None => {
+                        fail(format!("world {} has no event '{}'", ow.name, label));
+                        continue;
+                    }
+                },
+                _ => ow.steps.len().saturating_sub(1),
+            };
+            let Some(snap) = self.hub.snap(n.origin_world, step) else {
+                fail(format!("the narrator's world {} must come first", ow.name));
+                continue;
+            };
+            let mut st = ForeignStore::default();
+            for (label, v) in &snap.registry.views[oa as usize] {
+                st.views.insert(label.clone(), (v.actions.clone(), v.step));
+            }
+            let m = &snap.model;
+            let succ = m.succ(oa, m.actual);
+            if !succ.is_empty() {
+                for &slot in &ow.relevant {
+                    let v0 = &m.vals[succ[0] as usize][slot];
+                    if succ.iter().all(|v| &m.vals[*v as usize][slot] == v0) {
+                        st.facts.insert(slot, v0.clone());
+                    }
+                }
+            }
+            fm.insert((n.agent, n.origin_world), st);
+        }
+        fm
     }
 
     // ------------------------------------------------------------ main pass
@@ -1832,11 +2567,12 @@ impl<'a> Runner<'a> {
                     diags,
                     conclusions: all_concl,
                     seg_beliefs: self.seg_beliefs.clone(),
+                    revision: self.revision(),
                 };
             }
         };
         let mut reg = Registry::new(na);
-        let mut foreign_map: ForeignMap = ForeignMap::new();
+        let mut foreign_map: ForeignMap = self.narrator_memories(&mut diags);
         let mut disabled: HashSet<CKey> = self.pre_disabled.borrow().clone();
         let mut active: Vec<ConclRec> = vec![];
         let mut reported_empty_global: HashSet<u32> = HashSet::new();
@@ -1989,6 +2725,9 @@ impl<'a> Runner<'a> {
                 }
                 let pre_model = model.clone();
                 let errors_before = diags.iter().filter(|d| d.level == Level::Error).count();
+                if !world.narrators.is_empty() {
+                    *self.needs_foreign.borrow_mut() = Rc::new(foreign_map.clone());
+                }
                 let mut result = self.apply_event(&model, t, Some(&mut diags));
                 // a person who saw or heard something they thought impossible about a fact
                 // that can change assumes it changed while they weren't looking
@@ -2017,19 +2756,37 @@ impl<'a> Runner<'a> {
                             }
                         }
                     }
-                    if fixed.is_empty() {
-                        for &a in &stuck {
-                            self.revise.borrow_mut().remove(&(a, t));
-                        }
-                        break;
-                    }
                     for &a in &stuck {
                         if !fixed.contains(&a) {
                             self.revise.borrow_mut().remove(&(a, t));
                         }
                     }
+                    // a traveller who sees that what they brought back is wrong gives it up
+                    let mut regained = false;
+                    for &a in stuck.iter().filter(|a| !fixed.contains(a)) {
+                        if let Ok(Some(gone)) = self.drop_carried_for(a, t, &disabled) {
+                            regained = true;
+                            for (slot, v) in gone {
+                                let sl = &world.slots[slot];
+                                let name = if sl.args.is_empty() {
+                                    sl.fact.clone()
+                                } else {
+                                    format!("{}({})", sl.fact, sl.args.iter().map(|x| self.prog.show(x)).collect::<Vec<_>>().join(", "))
+                                };
+                                diag(&mut diags, Level::Note, st.span.line, t, format!("{} gives up what they brought back: `{} = {}`", world.agents[a as usize].name, name, self.prog.show(&v)));
+                            }
+                        }
+                    }
+                    if regained {
+                        if let Ok(m) = self.simulate(t - 1, &disabled, true) {
+                            model = m;
+                        }
+                    }
+                    if fixed.is_empty() && !regained {
+                        break;
+                    }
                     for &a in &fixed {
-                        diag(&mut diags, Level::Note, st.span.line, t, format!("{} didn't expect this, and assumes things changed while they weren't looking", world.agents[a as usize].name));
+                        diag(&mut diags, Level::Note, st.span.line, t, format!("{} didn't expect this, and assumes things happened while they weren't looking", world.agents[a as usize].name));
                     }
                     result = self.apply_event(&model, t, None);
                     // conclusions the change has overtaken: true when drawn, no longer held
@@ -2090,6 +2847,22 @@ impl<'a> Runner<'a> {
                     }
                     let Some(v) = views[a].clone() else { continue };
                     for act in &v {
+                        // a plain statement about another world (a narrator's "it was I")
+                        if let Some((speaker, content)) = self.said(act) {
+                            if let Some(tw) = self.foreign_said(content) {
+                                let teller = speaker.as_agent();
+                                if teller != Some((self.wid as u16, a as u32))
+                                    && self.trusts(&pre_model, a as u32, speaker, pre_model.actual)
+                                {
+                                    if let Value::Formula(f) = content {
+                                        let st = foreign_map.entry((a as u32, tw)).or_default();
+                                        for (slot, val) in foreign_literals(self.prog, tw, &f.env, &f.expr) {
+                                            st.facts.insert(slot, val);
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         let Some((speaker, r)) = self.told_event(act) else {
                             continue;
                         };
@@ -2104,6 +2877,7 @@ impl<'a> Runner<'a> {
                         else {
                             continue;
                         };
+                        let before = self.told_effects.borrow().len();
                         self.adopt(
                             &mut reg,
                             &mut foreign_map,
@@ -2116,9 +2890,22 @@ impl<'a> Runner<'a> {
                             &snaps,
                             0,
                         );
+                        let new: Vec<(u32, Vec<ActionInst>)> =
+                            self.told_effects.borrow()[before..].to_vec();
+                        let mut log = self.told_log.borrow_mut();
+                        for (l, acts) in new {
+                            let e = (t, l, x, acts);
+                            if !log.contains(&e) {
+                                log.push(e);
+                            }
+                        }
                     }
                 }
             }
+            // an account of an event carries its plain effects: told that Tobias crossed
+            // the terrace, the listener believes Tobias was on the terrace
+            self.told_effects.borrow_mut().clear();
+            model = self.take_told(&model, t);
             // retractions
             let mut reported_empty: HashSet<u32> = std::mem::take(&mut reported_empty_global);
             broken.retain(|a| model.succ(*a, model.actual).is_empty());
@@ -2512,6 +3299,7 @@ impl<'a> Runner<'a> {
             diags,
             conclusions: all_concl,
             seg_beliefs: self.seg_beliefs.clone(),
+            revision: self.revision(),
         }
     }
 
@@ -2530,6 +3318,7 @@ impl<'a> Runner<'a> {
             diags,
             conclusions: concl,
             seg_beliefs: self.seg_beliefs.clone(),
+            revision: self.revision(),
         }
     }
 
@@ -2627,7 +3416,19 @@ impl<'a> Runner<'a> {
                 })
         });
         if let Some(old) = &old {
-            if !contains(&acts, old) && !resolved {
+            // the same event, told without telling apart two segments of one person
+            // (others see the person, not the segment): what they saw themselves stands
+            // a partial account of what they saw more of themselves tells them nothing
+            if !contains(&acts, old) && contains(old, &acts) {
+                return;
+            }
+            let (pn, po) = (self.as_people(&acts), self.as_people(old));
+            if !contains(&acts, old) && contains(&pn, &po) && contains(&po, &pn) {
+                // keep whichever tells the segments apart
+                if pn.iter().zip(acts.iter()).all(|(p, a)| p.args == a.args) {
+                    return;
+                }
+            } else if !contains(&acts, old) && !resolved {
                 diags.push(Diag {
                     level: Level::Error,
                     line: st.span.line,
@@ -2645,6 +3446,7 @@ impl<'a> Runner<'a> {
             }
         }
         if ew == self.wid {
+            self.told_effects.borrow_mut().push((a, acts.clone()));
             let actual = snaps
                 .get(estep)
                 .map(|s| s.actual.clone())
@@ -2706,6 +3508,127 @@ impl<'a> Runner<'a> {
     /// (at the same step, a conclusion before testimony), while `fits` still holds.
     /// Returns the model and what had to go, or None if dropping everything isn't enough.
     #[allow(clippy::too_many_arguments)]
+    /// A traveller's beliefs from the future are their own earlier conclusions, so they
+    /// can be given up like any other. Drop all that are still held, then keep back each
+    /// one while everything still fits. Returns the rebuilt model and what was dropped.
+    /// A traveller made contradictory by what they see at step t: give up as few of
+    /// the beliefs they brought back as makes sense of it. Returns what was given up.
+    fn drop_carried_for(
+        &self,
+        a: u32,
+        t: usize,
+        disabled: &HashSet<CKey>,
+    ) -> Result<Option<Vec<(usize, Value)>>, String> {
+        let Some(bel) = self.seg_beliefs.get(&a) else {
+            return Ok(None);
+        };
+        let held: Vec<(usize, Value)> = bel
+            .iter()
+            .filter(|(s, _)| !self.dropped_carried.borrow().contains(&(a, *s)))
+            .cloned()
+            .collect();
+        if held.is_empty() || t == 0 {
+            return Ok(None);
+        }
+        let ok = |dropped: &[usize]| -> Result<bool, String> {
+            let added: Vec<(u32, usize)> = {
+                let mut set = self.dropped_carried.borrow_mut();
+                dropped.iter().map(|s| (a, *s)).filter(|k| set.insert(*k)).collect()
+            };
+            // what they saw may also mean things changed while they weren't looking
+            let had_revise = !self.revise.borrow_mut().insert((a, t));
+            let r = (|| {
+                let m = self.simulate(t - 1, disabled, true)?;
+                let out = self.apply_event(&m, t, None)?;
+                Ok(!out.model.succ(a, out.model.actual).is_empty())
+            })();
+            if !had_revise {
+                self.revise.borrow_mut().remove(&(a, t));
+            }
+            let mut set = self.dropped_carried.borrow_mut();
+            for k in added {
+                set.remove(&k);
+            }
+            r
+        };
+        let mut dropped: Vec<usize> = held.iter().map(|(s, _)| *s).collect();
+        if !ok(&dropped)? {
+            return Ok(None);
+        }
+        for (s, _) in &held {
+            let trial: Vec<usize> = dropped.iter().copied().filter(|d| d != s).collect();
+            if ok(&trial)? {
+                dropped = trial;
+            }
+        }
+        for s in &dropped {
+            self.dropped_carried.borrow_mut().insert((a, *s));
+        }
+        self.revise.borrow_mut().insert((a, t));
+        Ok(Some(held.into_iter().filter(|(s, _)| dropped.contains(s)).collect()))
+    }
+
+    fn revise_carried(
+        &self,
+        a: u32,
+        t: usize,
+        active: &[ConclRec],
+        disabled: &HashSet<CKey>,
+        fits: &dyn Fn(&Model) -> Result<bool, String>,
+    ) -> Result<Option<(Model, Vec<usize>)>, String> {
+        let Some(bel) = self.seg_beliefs.get(&a) else {
+            return Ok(None);
+        };
+        let held: Vec<usize> = bel
+            .iter()
+            .map(|(s, _)| *s)
+            .filter(|s| !self.dropped_carried.borrow().contains(&(a, *s)))
+            .collect();
+        if held.is_empty() {
+            return Ok(None);
+        }
+        let sim = |dropped: &[usize]| -> Result<Model, String> {
+            let before: Vec<(u32, usize)> = dropped.iter().map(|s| (a, *s)).collect();
+            let mut set = self.dropped_carried.borrow_mut();
+            let added: Vec<(u32, usize)> = before.into_iter().filter(|k| set.insert(*k)).collect();
+            drop(set);
+            let r = (|| {
+                let mut m = self.simulate(t, disabled, false)?;
+                for c in active
+                    .iter()
+                    .filter(|c| c.step == t && !disabled.contains(&c.key) && c.foreign.is_none())
+                {
+                    let cs = self.concl_constraints(&m, &c.key, c.formula.clone());
+                    m = self.private(&m, c.agent, cs)?;
+                }
+                Ok(m)
+            })();
+            let mut set = self.dropped_carried.borrow_mut();
+            for k in added {
+                set.remove(&k);
+            }
+            r
+        };
+        let mut dropped = held.clone();
+        let mut m = sim(&dropped)?;
+        if !fits(&m)? {
+            return Ok(None);
+        }
+        for s in &held {
+            let trial: Vec<usize> = dropped.iter().copied().filter(|d| d != s).collect();
+            let m2 = sim(&trial)?;
+            if fits(&m2)? {
+                dropped = trial;
+                m = m2;
+            }
+        }
+        for s in &dropped {
+            self.dropped_carried.borrow_mut().insert((a, *s));
+        }
+        *self.last_carried.borrow_mut() = dropped.clone();
+        Ok(Some((m, dropped)))
+    }
+
     fn revise_by_recency(
         &self,
         a: u32,
@@ -3149,6 +4072,41 @@ impl<'a> Runner<'a> {
                 st.active = trial.active;
                 let _ = before;
                 if foreign::believes_not(self.prog, tw, st, &p.env, &p.formula) {
+                    // set aside what they were told about the facts the conclusion is about
+                    let mut names = vec![];
+                    crate::eval::fact_names_pub(&p.formula, &mut names);
+                    let ow = &self.prog.worlds[tw];
+                    let told: Vec<usize> = st
+                        .facts
+                        .keys()
+                        .copied()
+                        .filter(|s| names.contains(&ow.slots[*s].fact))
+                        .collect();
+                    let mut trial = st.clone();
+                    for s in &told {
+                        trial.facts.remove(s);
+                    }
+                    if !told.is_empty()
+                        && !foreign::believes_not(self.prog, tw, &trial, &p.env, &p.formula)
+                    {
+                        for s in &told {
+                            diags.push(Diag {
+                                level: Level::Note,
+                                line: p.line,
+                                world: world.name.clone(),
+                                at: Some(world.steps[t].label.clone()),
+                                msg: format!(
+                                    "{} sets aside what they were told: `{} = {}`",
+                                    aname,
+                                    ow.slots[*s].fact,
+                                    self.prog.show(&st.facts[s])
+                                ),
+                            });
+                        }
+                        *st = trial;
+                    }
+                }
+                if foreign::believes_not(self.prog, tw, st, &p.env, &p.formula) {
                     return Err(format!(
                         "{} concludes `{}`, but what they were told rules it out",
                         aname,
@@ -3209,6 +4167,39 @@ impl<'a> Runner<'a> {
                                 "{} revises: drops `{}`",
                                 aname,
                                 self.prog.show(&c.formula)
+                            ),
+                        });
+                    }
+                }
+                None if self.seg_beliefs.contains_key(&a)
+                    && self.revise_carried(a, t, active, disabled, &fits)?.is_some() =>
+                {
+                    let last = self.last_carried.borrow().clone();
+                    let mut gone: Vec<(usize, Value)> = self.seg_beliefs[&a]
+                        .iter()
+                        .filter(|(s, _)| last.contains(s))
+                        .cloned()
+                        .collect();
+                    gone.sort_by_key(|x| x.0);
+                    *model = self.simulate(t, disabled, false)?;
+                    for c in active
+                        .iter()
+                        .filter(|c| c.step == t && !disabled.contains(&c.key) && c.foreign.is_none())
+                    {
+                        let cs = self.concl_constraints(model, &c.key, c.formula.clone());
+                        *model = self.private(model, c.agent, cs)?;
+                    }
+                    for (s, v) in gone {
+                        diags.push(Diag {
+                            level: Level::Note,
+                            line: p.line,
+                            world: world.name.clone(),
+                            at: Some(world.steps[t].label.clone()),
+                            msg: format!(
+                                "{} gives up what they brought back: `{} = {}`",
+                                aname,
+                                self.slot_name(s),
+                                self.prog.show(&v)
                             ),
                         });
                     }
@@ -3313,7 +4304,7 @@ pub fn contains(new: &[ActionInst], old: &[ActionInst]) -> bool {
 struct Sys<'r, 'a> {
     r: &'r Runner<'a>,
     /// Observer views depend only on (scenario, world); compute them once.
-    views: HashMap<(Rc<EvScen>, u32), Rc<Vec<Option<Vec<View>>>>>,
+    views: crate::kripke::FxMap<(Rc<EvScen>, u32), Rc<Vec<Option<Vec<View>>>>>,
 }
 
 impl<'r, 'a> Scenarios for Sys<'r, 'a> {
@@ -3406,7 +4397,18 @@ impl<'r, 'a> Scenarios for Sys<'r, 'a> {
                         .ok_or(format!("unknown action '{}'", act.name))?;
                     let env = self.r.action_env(act)?;
                     for n in &info.needs {
-                        if es.revise && self.r.change_literals(m, w, &env, n).is_some() {
+                        if es.revise {
+                            // each changeable part is news of an unseen change; the
+                            // rest still has to hold
+                            let mut parts = vec![];
+                            split_and(n, &mut parts);
+                            for p in &parts {
+                                if self.r.change_literals(m, w, &env, p).is_none()
+                                    && !ev.truth(w, &env, p)?
+                                {
+                                    return Ok(false);
+                                }
+                            }
                             continue;
                         }
                         if !ev.truth(w, &env, n)? {
@@ -3442,7 +4444,11 @@ impl<'r, 'a> Scenarios for Sys<'r, 'a> {
                         }
                         let env = self.r.action_env(act)?;
                         for n in &world.actions[&*act.name].needs {
-                            sets.extend(self.r.change_literals(m, w, &env, n).unwrap_or_default());
+                            let mut parts = vec![];
+                            split_and(n, &mut parts);
+                            for p in &parts {
+                                sets.extend(self.r.change_literals(m, w, &env, p).unwrap_or_default());
+                            }
                         }
                     }
                     for f in &es.extra_pre {
@@ -3461,9 +4467,12 @@ impl<'r, 'a> Scenarios for Sys<'r, 'a> {
                 for act in &es.actions {
                     self.r.apply_effects(m, w, act, &mut cur)?;
                 }
-                Ok(cur.into())
+                Ok(same_or_new(&m.vals[w as usize], cur))
             }
             Scen::SetImg(_, slot, v) => {
+                if m.vals[w as usize][*slot] == *v {
+                    return Ok(m.vals[w as usize].clone());
+                }
                 let mut cur: Vec<Value> = m.vals[w as usize].to_vec();
                 cur[*slot] = v.clone();
                 Ok(cur.into())
@@ -3475,9 +4484,58 @@ impl<'r, 'a> Scenarios for Sys<'r, 'a> {
                         cur[*slot] = v.clone();
                     }
                 }
-                Ok(cur.into())
+                Ok(same_or_new(&m.vals[w as usize], cur))
             }
             _ => Ok(m.vals[w as usize].clone()),
         }
     }
+}
+
+/// The old valuation if nothing changed (so worlds keep sharing it), else the new one.
+fn same_or_new(old: &Rc<[Value]>, cur: Vec<Value>) -> Rc<[Value]> {
+    if old[..] == cur[..] {
+        old.clone()
+    } else {
+        cur.into()
+    }
+}
+
+/// The definite facts a formula about another world states: `f(a) = v`, `f(a)`,
+/// `not f(a)`, joined by `and`. Anything else is not taken up.
+pub fn foreign_literals(prog: &Program, tw: usize, env: &Env, e: &E) -> Vec<(usize, Value)> {
+    let w = &prog.worlds[tw];
+    let none = crate::foreign::Known::new();
+    let mut parts = vec![];
+    split_and(e, &mut parts);
+    let mut out = vec![];
+    for p in &parts {
+        let (neg, inner): (bool, &E) = match &p.kind {
+            ExprKind::Not(x) => (true, x),
+            _ => (false, p),
+        };
+        let (head, val): (&E, Value) = match &inner.kind {
+            ExprKind::Bin(BinOp::Eq, l, r) if !neg => {
+                match crate::foreign::eval3(prog, tw, &none, env, r) {
+                    Some(v) => (l, v),
+                    None => continue,
+                }
+            }
+            _ => (inner, Value::Bool(!neg)),
+        };
+        let (name, args): (&String, &[E]) = match &head.kind {
+            ExprKind::Name(n) => (n, &[]),
+            ExprKind::Call(n, a) => (n, a),
+            _ => continue,
+        };
+        let argv: Option<Vec<Value>> = args
+            .iter()
+            .map(|x| crate::foreign::eval3(prog, tw, &none, env, x))
+            .collect();
+        if let Some(argv) = argv {
+            if let Some(&slot) = w.slot_of.get(&(name.clone(), argv)) {
+                out.push((slot, val));
+            }
+        }
+    }
+    out
 }

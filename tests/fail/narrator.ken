@@ -1,0 +1,41 @@
+# expect-ok
+# A first-person narrator starts with what their character saw and believed. They
+# can tell a partial view honestly (as someone else saw it), state what they
+# believe, and be set aside by a reader who later concludes otherwise.
+world Tale
+  agent Jul, Rol, Ann
+  fact dosed: bool = false
+  fact killer: Agent in Jul, Rol, Ann
+  action visit(x: Agent, y: Agent)
+    seen by: x, y
+  action dose(x: Agent)
+    effect: dosed = true
+    seen by: x
+  action confess(x: Agent)
+    needs: killer = x
+    seen by: everyone
+  timeline:
+    start:
+      killer = Ann
+      seen by: Ann
+      seen by: (Jul, Rol) hiding killer
+    e1: visit(Jul, Rol) then dose(Jul)
+          seen by: Jul
+          seen by: Rol as visit(Jul, Rol)
+          Jul concludes killer = Jul because e1
+    e2: confess(Ann)
+world Book about Tale
+  agent Narrator is Tale.Jul at e1      # writing before the confession
+  agent Editor is Tale.Rol               # who saw it
+  agent Reader
+  timeline:
+    c1: tell(Narrator, Reader, e1 as seen by Rol)
+    c2: tell(Narrator, Reader, killer = Jul)
+    c3: tell(Editor, Reader, e2)
+          Reader concludes killer = Ann because c3
+  expect at c1:
+    possible for Reader: killer = Ann
+  expect at c2:
+    Reader believes killer = Jul
+  expect at c3:
+    Reader knows killer = Ann

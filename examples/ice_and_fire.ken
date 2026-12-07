@@ -1,0 +1,347 @@
+# A Song of Ice and Fire: the five published novels, A Game of Thrones to A Dance
+# with Dragons, as one world.
+#
+# The secrets the series turns on, who keeps each one, and who is fooled. Battles,
+# journeys and most side plots are left out. Jon's parentage follows the reading
+# the books point to (and the television series confirmed); the books never state
+# it, and here nobody learns it either: Ned takes it to his grave, and only Howland
+# Reed is left who knows.
+#
+# Open from the start: honest(Lysa), honest(Littlefinger).
+# Backstory that only a few saw (everyone else takes the ordinary view):
+#   arryn_killer     Jon Arryn didn't die of a fever: Lysa poisoned him, at Littlefinger's word
+#   jon_targaryen    Jon is Lyanna's son, not Ned's
+#   children_jaimes  Cersei's children are Jaime's
+#   jorah_spy        Ser Jorah reports on Daenerys to Varys
+#   tysha_loved_him  Tyrion's first wife was no whore; Tywin made Jaime say so
+#
+# Try:  ken limits examples/ice_and_fire.ken Jon
+#       ken limits examples/ice_and_fire.ken Catelyn --at g7
+#       ken limits examples/ice_and_fire.ken Sansa --about Littlefinger
+
+agent Ned, Catelyn, Robb, Jon, Sansa, Arya, Bran, Rickon
+agent Robert, Cersei, Jaime, Tyrion, Tywin, Joffrey
+agent Littlefinger, Varys, Lysa, JonArryn
+agent Stannis, Melisandre, Davos, Renly, Brienne
+agent Theon, Olenna, Walder, Ramsay, Jeyne
+agent Daenerys, Jorah, Barristan
+agent Howland, Lyanna
+
+type Culprit = fever | lannisters | littlefinger
+type Suspect = no_one | tyrion | joffrey | cersei | olenna
+type Slayer = nobody | shadow | brienne
+type Bride = unwed | arya | jeyne
+
+# backstory secrets
+fact arryn_killer: Culprit = fever
+fact jon_targaryen: bool = false
+fact children_jaimes: bool = false
+fact jorah_spy: bool = false
+fact tysha_loved_him: bool = false
+
+# what happens
+fact alive(Agent): bool = true
+fact free(Agent): bool = true
+fact crippled(Agent): bool = false
+fact dragons: bool = false
+fact renly_slayer: Slayer = nobody
+fact wedding_trap: bool = false
+fact tywin_plotted: bool = false
+fact joffrey_killer: Suspect = no_one
+fact sansa_in_vale: bool = false
+fact bolton_bride: Bride = unwed
+fact stabbed(Agent): bool = false
+fact catspaw_sender: Suspect = no_one
+
+# ------------------------------------------------------------ backstory
+action poison_arryn(x: Agent, y: Agent)                # tears of Lys
+  effect:  arryn_killer = littlefinger, alive(JonArryn) = false
+  seen by: x, y
+action promise(x: Agent, y: Agent)                     # the tower of joy: "promise me, Ned"
+  effect:  jon_targaryen = true, alive(x) = false
+  seen by: x, y, Howland
+action father(x: Agent, y: Agent)
+  effect:  children_jaimes = true
+  seen by: x, y
+action read_lineages(x: Agent)                         # "the seed is strong"
+  needs:   children_jaimes
+  seen by: x, Stannis
+action inform(x: Agent, y: Agent)                      # his letters to the small council
+  effect:  jorah_spy = true
+  seen by: x, y, Robert, Barristan
+action tysha_lie(x: Agent, y: Agent)                   # Tywin, and Jaime who told the lie
+  effect:  tysha_loved_him = true
+  seen by: x, y
+
+# ------------------------------------------------------------ A Game of Thrones
+action tryst(x: Agent, y: Agent)                       # in the broken tower
+  needs:   children_jaimes
+  seen by: x, y
+action push(x: Agent, y: Agent)
+  effect:  crippled(y) = true
+  seen by: x, y
+  seen by: every a where a != x and a != y as fall(y)
+action fall(y: Agent)                                  # "he fell"
+  effect:  crippled(y) = true
+  seen by: everyone
+action catspaw(x: Agent, s: Suspect)                    # a knife in the night, and a dagger
+  effect:  catspaw_sender = s
+  seen by: x
+  seen by: (Bran, Catelyn) as attack_on_bran()
+action attack_on_bran()
+  seen by: Bran, Catelyn
+action seize(x: Agent, y: Agent)                       # at the crossroads inn
+  effect:  free(y) = false
+  seen by: everyone
+action release(x: Agent, y: Agent)
+  effect:  free(y) = true
+  seen by: everyone
+action kill_robert(x: Agent)                           # strongwine, and a boar
+  effect:  alive(Robert) = false
+  seen by: x
+  seen by: every a where a != x as boar()
+action boar()
+  effect:  alive(Robert) = false
+  seen by: everyone
+action betray(x: Agent, y: Agent)                      # "I did warn you not to trust me"
+  effect:  free(y) = false
+  seen by: everyone
+action behead(x: Agent, y: Agent)
+  effect:  alive(y) = false
+  seen by: everyone
+action hatch(x: Agent)                                 # the pyre
+  effect:  dragons = true
+  seen by: everyone
+
+# ------------------------------------------------------------ A Clash of Kings
+action proclaim(x: Agent, content)                     # Stannis's letter to the realm
+  needs:   honest(x) => x believes content
+  seen by: everyone
+action send_shadow(x: Agent, y: Agent)                      # in Renly's tent
+  effect:  alive(y) = false, renly_slayer = shadow
+  seen by: x, Stannis
+  seen by: (Catelyn, Brienne) as shade_kills(y)
+  seen by: every a where a != x and a != Stannis and a != Catelyn and a != Brienne as murder(Brienne, y)
+action shade_kills(y: Agent)
+  effect:  alive(y) = false, renly_slayer = shadow
+  seen by: Catelyn, Brienne
+action murder(x: Agent, y: Agent)
+  effect:  alive(y) = false, renly_slayer = brienne
+  seen by: everyone
+action birth_shadow(x: Agent)                          # under Storm's End
+  needs:   renly_slayer = shadow
+  seen by: x, Davos
+action fake_deaths(x: Agent)                           # two miller's boys, tarred
+  seen by: x
+  seen by: every a where a != x and a != Bran and a != Rickon as kill_boys(x)
+action kill_boys(x: Agent)
+  effect:  alive(Bran) = false, alive(Rickon) = false
+  seen by: everyone
+action remark(x: Agent, s: Suspect)                     # "my father's dagger"
+  needs:   catspaw_sender = s
+  seen by: x, Tyrion
+
+# ------------------------------------------------------------ A Storm of Swords
+action conspire(x: Agent, y: Agent)
+  effect:  tywin_plotted = true, wedding_trap = true
+  seen by: x, y
+action red_wedding(x: Agent)
+  needs:   wedding_trap
+  effect:  alive(Robb) = false, alive(Catelyn) = false
+  seen by: everyone
+action poison_joffrey(x: Agent)                        # the strangler, in Sansa's hairnet
+  effect:  alive(Joffrey) = false, joffrey_killer = olenna
+  seen by: x, Littlefinger
+  seen by: every a where a != x and a != Littlefinger as choke()
+action choke()
+  effect:  alive(Joffrey) = false
+  seen by: everyone
+action smuggle(x: Agent, y: Agent)                     # Sansa becomes Alayne Stone
+  effect:  sansa_in_vale = true
+  seen by: x, y, Lysa
+action exile(x: Agent, y: Agent)
+  seen by: x, y, Barristan
+action shoot(x: Agent, y: Agent)                       # in the privy
+  effect:  alive(y) = false
+  seen by: everyone
+action moon_door(x: Agent, y: Agent)
+  effect:  alive(y) = false
+  seen by: x, y, Sansa
+
+# ------------------------------------------------------------ A Feast for Crows
+action rise(x: Agent)                                  # Lady Stoneheart
+  effect:  alive(x) = true
+  seen by: x
+action meet_stoneheart(x: Agent)
+  needs:   alive(Catelyn)
+  seen by: x, Catelyn
+
+# ------------------------------------------------------------ A Dance with Dragons
+action wed(x: Agent, b: Bride)                         # "Arya Stark", at Winterfell
+  effect:  bolton_bride = b
+  seen by: x, Jeyne, Theon
+  seen by: every a where a != x and a != Jeyne and a != Theon and a != Arya as wed(x, arya)
+action find_rickon(x: Agent)                           # Davos, sent to Skagos
+  needs:   alive(Rickon)
+  seen by: x
+action mutiny(x: Agent)                                # "For the Watch"
+  effect:  stabbed(x) = true
+  seen by: everyone
+
+timeline:
+  start:
+    honest(Lysa) = false
+    honest(Littlefinger) = false
+    seen by: Littlefinger
+    seen by: Lysa hiding honest(Littlefinger)
+    seen by: every a where a != Littlefinger and a != Lysa hiding honest(Lysa) hiding honest(Littlefinger)
+
+  # ---------------------------------------------------------- backstory
+  p0: poison_arryn(Lysa, Littlefinger)
+  p1: promise(Lyanna, Ned)
+  p2: father(Jaime, Cersei)
+  p3: read_lineages(JonArryn)
+  p4: inform(Jorah, Varys)
+  p5: tysha_lie(Tywin, Jaime)
+
+  # ---------------------------------------------------------- A Game of Thrones
+  g1: tryst(Jaime, Cersei)
+        seen by: Jaime, Cersei, Bran
+  g2: push(Jaime, Bran) because Jaime believes children_jaimes
+        Bran forgets children_jaimes                       # he wakes remembering nothing of it
+  g3: catspaw(Joffrey, joffrey)
+  g4: tell(Lysa, Catelyn, arryn_killer = lannisters)
+        seen by: Lysa, Catelyn, Ned                        # the letter in the Tully cipher
+  g5: tell(Littlefinger, Catelyn, catspaw_sender = tyrion)
+        seen by: Littlefinger, Catelyn, Ned                # "I lost it to the Imp"
+  g6: seize(Catelyn, Tyrion) because Catelyn believes catspaw_sender = tyrion
+  g7: release(Lysa, Tyrion)                                # trial by combat at the Eyrie
+  g8: read_lineages(Ned)
+  g9: tell(Ned, Cersei, children_jaimes)                   # he warns her to flee
+  g10: kill_robert(Cersei)
+  g11: betray(Littlefinger, Ned)
+  g12: behead(Joffrey, Ned)
+  g13: hatch(Daenerys)
+
+  # ---------------------------------------------------------- A Clash of Kings
+  c1: proclaim(Stannis, children_jaimes)
+  c2: send_shadow(Melisandre, Renly)
+  c3: birth_shadow(Melisandre)
+        Davos concludes renly_slayer = shadow because c3
+  c4: fake_deaths(Theon)
+
+  # ---------------------------------------------------------- A Storm of Swords
+  s1: remark(Joffrey, joffrey)
+        Tyrion concludes not honest(Littlefinger) because s1   # he never bet against Jaime
+  s2: tell(Barristan, Daenerys, jorah_spy)
+  s3: exile(Daenerys, Jorah) because jorah_spy
+  s4: conspire(Tywin, Walder)
+  s5: red_wedding(Walder)
+  s6: poison_joffrey(Olenna)
+        Cersei concludes joffrey_killer = tyrion because s6
+  s7: smuggle(Littlefinger, Sansa)
+  s8: tell(Littlefinger, Sansa, joffrey_killer = olenna)
+  s9: seize(Cersei, Tyrion)
+  s10: tell(Jaime, Tyrion, tysha_loved_him)                # the night he frees him
+  s11: release(Jaime, Tyrion)
+  s12: tell(Tywin, Tyrion, tywin_plotted)                  # "a dozen at dinner"
+  s13: shoot(Tyrion, Tywin) because tysha_loved_him
+  s14: tell(Lysa, Sansa, arryn_killer = littlefinger)
+        seen by: Lysa, Sansa, Littlefinger                 # at the Moon Door
+        Sansa concludes not honest(Littlefinger) because s14
+        Sansa concludes (Littlefinger believes arryn_killer = littlefinger) because s14
+  s15: moon_door(Littlefinger, Lysa)
+
+  # ---------------------------------------------------------- A Feast for Crows
+  f1: rise(Catelyn)
+  f2: meet_stoneheart(Brienne)
+
+  # ---------------------------------------------------------- A Dance with Dragons
+  d1: wed(Ramsay, jeyne)
+  d2: find_rickon(Davos)
+  d3: mutiny(Jon)
+
+# ------------------------------------------------------------ the telling
+# The books' point-of-view chapters, much reduced: each shows what its viewpoint
+# character saw. The backstory is never told. Try `ken reader examples/ice_and_fire.ken`.
+telling:
+  bran1 (Bran): g1, g2                 # he sees the queen with her brother, and falls
+  catelyn1 (Catelyn): g3, g4           # the knife in the night; Lysa's letter
+  ned1 (Ned): g5                       # Littlefinger's story of the dagger
+  catelyn2 (Catelyn): g6
+  tyrion1 (Tyrion): g7
+  ned2 (Ned): g8, g9
+  ned3 (Ned): g10, g11
+  arya1 (Arya): g12
+  daenerys1 (Daenerys): g13
+  jon1 (Jon): c1
+  catelyn3 (Catelyn): c2               # the shadow in Renly's tent
+  davos1 (Davos): c3
+  catelyn4 (Catelyn): c4               # news from Winterfell
+  tyrion2 (Tyrion): s1                 # "my father's dagger"
+  daenerys2 (Daenerys): s2, s3
+  catelyn5 (Catelyn): s5
+  sansa1 (Sansa): s6, s7, s8
+  jaime1 (Jaime): s9, s10, s11
+  tyrion3 (Tyrion): s12, s13
+  sansa2 (Sansa): s14, s15
+  epilogue: f1                         # shown plainly
+  brienne1 (Brienne): f2
+  theon1 (Theon): d1
+  davos2 (Davos): d2
+  jon2 (Jon): d3
+
+expect at g2:
+  Bran knows crippled(Bran)
+  not (Bran believes children_jaimes)                    # he can't remember why
+  Jaime knows children_jaimes
+expect at g5:
+  Catelyn believes arryn_killer = lannisters             # Lysa's letter
+  Catelyn believes catspaw_sender = tyrion               # Littlefinger's lie
+  not (Catelyn believes not honest(Littlefinger))
+expect at g9:
+  Ned knows children_jaimes
+  Cersei knows (Ned knows children_jaimes)
+expect at g10:
+  Ned believes alive(Robert) = false
+  Ned believes arryn_killer = lannisters                 # he dies never knowing
+expect at g12:
+  Howland knows jon_targaryen                            # the last man alive who does
+  not (Jon believes jon_targaryen)
+expect at c2:
+  Catelyn knows renly_slayer = shadow
+  Joffrey believes renly_slayer = brienne
+expect at c3:
+  Davos knows renly_slayer = shadow
+expect at c4:
+  Catelyn believes not alive(Bran)
+  Jon believes not alive(Rickon)
+  alive(Bran) and alive(Rickon)
+expect at s1:
+  Tyrion knows catspaw_sender = joffrey
+expect at s3:
+  Daenerys knows jorah_spy
+expect at s6:
+  Cersei believes joffrey_killer = tyrion
+  Littlefinger knows joffrey_killer = olenna
+expect at s8:
+  Sansa knows joffrey_killer = olenna
+expect at s13:
+  Tyrion knows tysha_loved_him
+  Tyrion knows tywin_plotted
+expect at s14:
+  Sansa knows arryn_killer = littlefinger
+  Sansa knows (Littlefinger knows arryn_killer = littlefinger)
+  not (Sansa believes joffrey_killer = olenna)            # his word is worth nothing now
+  not (Catelyn believes arryn_killer = littlefinger)      # she died believing the letter
+expect at f2:
+  Brienne knows alive(Catelyn)
+  Jon believes not alive(Catelyn)
+expect at d1:
+  Jon believes bolton_bride = arya                       # Ramsay married "Arya"
+  Theon knows bolton_bride = jeyne
+expect at d2:
+  Davos knows alive(Rickon)
+  Jon believes not alive(Rickon)
+expect at end:
+  not (Jon believes jon_targaryen)                       # still Ned's bastard, as far as he knows

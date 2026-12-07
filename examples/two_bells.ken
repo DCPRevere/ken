@@ -1,0 +1,324 @@
+# Two Bells: an original mystery in one closed time loop with two travellers.
+#
+# Wrayburn, 1911. Whoever goes through the little door at the top of the bell
+# tower comes out of it four hours earlier. The bell rope is caught in that
+# door, so the bell rings once whenever the door is opened. Nobody at Wrayburn
+# believes the story about the door.
+#
+# At eight o'clock, during the soup, the tower bell rings. At five past, it
+# rings again. At nine, the housemaid finds a dead man in the library with
+# Sir Silas Wray's face, while Sir Silas stands beside her, alive. Everyone
+# concludes he has a double. The maid swears she saw Lady Wray on the back
+# stair at half past eight with blood on her sleeve. Lady Wray was at dinner
+# with them all, so the maid is lying, and the maid did it.
+#
+# Silas makes a new will. He cuts his hand on the broken library window, and
+# his wife binds it with her handkerchief. At twenty to twelve "his wife"
+# finds him in the gallery and tells him the tower door is real. At five to
+# twelve the real Cressida looks again at the dead man's hand: it is bound in
+# her own handkerchief, with the stain she has just put on it. There is no
+# double. The dead man is Silas, from later tonight. At midnight the bell
+# rings: Silas has gone through the door to catch the maid in the act. At
+# five past it rings again: Cressida has gone after him to save him.
+#
+# What really happened, in the only evening there ever was:
+#  - The first bell was Silas coming out. He saw himself at dinner and
+#    understood. Sure the maid would kill him, he took the paperknife and
+#    waited in the dark library.
+#  - The second bell was Cressida. She knew he would die in the library, and
+#    believed the maid would kill him. In the dark she saw a figure with a
+#    knife, took it for the maid, and struck first. It was her husband.
+#  - The blow broke the window. It is the glass Silas cuts his hand on at
+#    ten, and the handkerchief she binds it with is the one on the dead man.
+#  - The maid told the truth. The household's certainty that she was lying is
+#    what sent both travellers back hunting her, and what made Cressida take
+#    the figure in the dark for her.
+#  - The "wife" who told Silas about the door at twenty to twelve was
+#    Cressida from later, trying to stop him going. It is the only reason he
+#    knew the door worked, so it is what sent him.
+#  - The dead man signed his will an hour after his body was found. It leaves
+#    everything to the woman who killed him.
+#
+# Ken checks that the loop closes, that both travellers' knowledge has an
+# origin outside it (each feeds the other), and that every sighting,
+# accusation, wound, reason and walk between rooms fits.
+
+time travel: fixed
+
+world Tale
+  use space
+
+  agent Silas                            # Sir Silas Wray
+  agent Cressida                         # Lady Wray
+  agent Hugo                             # his brother, and heir under the old will
+  agent Nell                             # the housemaid
+  agent Silas#2 is Silas#1 at m2         # Silas, four hours later
+  agent Cressida#2 is Cressida#1 at m4   # Cressida, four hours later
+
+  type Place = tower | gallery | library | hall | dining | kitchen | backstair
+
+  fact tower_works: bool = true          # the door really does send you back
+  fact double: bool = false              # a man with Sir Silas's face, trained to take his place
+  fact killer: Agent in Hugo, Nell, Cressida, Cressida#2   # who struck the man in the library
+  fact alive(Agent): bool = true
+  fact armed(Agent): bool = false        # the paperknife from the library desk
+  fact stained(Agent): bool = false      # blood on the sleeve
+  fact hurt(Agent): bool = false         # a cut across the palm
+  fact bound(Agent): bool = false        # bound up in a lady's handkerchief, embroidered C
+  fact dead_in_library: bool = false
+  fact kerchief_on_dead: bool = false    # the dead man's hand is bound in that handkerchief
+  fact pane_broken: bool = false         # the library window
+  fact will_for: Agent in Hugo, Cressida
+
+  action door(x: Agent)                  # the tower door: in at midnight, out four hours before
+    needs:   space.at(x) = tower
+    seen by: x
+  action ring()                          # the tower bell, once
+    seen by: everyone
+  action quarrel(x: Agent, y: Agent)     # "Your debts, again"
+    seen by: everyone
+  action dine(a: Agent, b: Agent, c: Agent)
+    needs:   space.at(a) = dining and space.at(b) = dining and space.at(c) = dining
+    seen by: a, b, c, every x where space.at(x) = dining
+  action toast(x: Agent)
+    needs:   space.at(x) = dining
+    seen by: x, every a where space.at(a) = dining
+  action take_knife(x: Agent)
+    needs:   space.at(x) = library
+    effect:  armed(x) = true
+    seen by: x
+  action wait_for(x: Agent)              # in the dark, behind the curtain
+    needs:   armed(x) and space.at(x) = library
+    seen by: x
+  action strike(x: Agent, y: Agent)      # with the poker, at a figure with a knife
+    needs:   killer = x and space.at(x) = library and space.at(y) = library and armed(y) and alive(y)
+    effect:  alive(y) = false, dead_in_library = true, kerchief_on_dead = bound(y), pane_broken = true, stained(x) = true
+    seen by: x
+  action flee(x: Agent)                  # down the back stair, blood on her sleeve
+    needs:   stained(x) and space.at(x) = backstair
+    seen by: x, every a where space.at(a) = backstair
+  action find_body(x: Agent)             # a dead man, with Sir Silas's face
+    needs:   dead_in_library and alive(x) and space.at(x) = library
+    seen by: everyone
+  action examine(x: Agent)               # the dead man's hand
+    needs:   kerchief_on_dead and space.at(x) = library
+    seen by: x, every a where space.at(a) = library
+  action sign_will(x: Agent, y: Agent)
+    effect:  will_for = y
+    seen by: x, every a where space.at(a) = space.at(x)
+  action cut_hand(x: Agent)              # on the broken pane
+    needs:   pane_broken and space.at(x) = library
+    effect:  hurt(x) = true
+    seen by: x, every a where space.at(a) = library
+  action bind(x: Agent, y: Agent)        # with her handkerchief
+    needs:   hurt(y)
+    effect:  bound(y) = true
+    seen by: x, y
+
+
+  timeline:
+    start @ 0:                           # half past seven
+      killer = Cressida#2
+      will_for = Hugo
+      hurt(Silas#2) = true               # he comes back with the cut, already bound
+      bound(Silas#2) = true
+      space.at(Silas) = hall
+      space.at(Cressida) = hall
+      space.at(Hugo) = hall
+      space.at(Nell) = kitchen
+      space.at(Silas#2) = tower
+      space.at(Cressida#2) = tower
+      space.distance(tower, gallery) = 3
+      space.distance(gallery, library) = 2
+      space.distance(gallery, hall) = 2
+      space.distance(hall, dining) = 1
+      space.distance(hall, library) = 2
+      space.distance(dining, kitchen) = 1
+      space.distance(kitchen, backstair) = 1
+      space.distance(backstair, gallery) = 2
+      space.distance(backstair, library) = 2
+      seen by: everyone hiding tower_works hiding double hiding killer hiding honest(Nell)
+
+    q1 @ 10: quarrel(Silas, Hugo)
+    d0 @ 28: space.go(Silas, dining) then space.go(Cressida, dining) then space.go(Hugo, dining) then space.go(Nell, dining)
+          seen by: everyone
+    d1 @ 29: dine(Silas, Cressida, Hugo)
+    # Eight o'clock. The first bell, during the soup.
+    a1 @ 30: door(Silas#2) then ring()
+          seen by: Silas#2
+          seen by: every a where a != Silas#2 as ring()
+          Silas#2 wants alive(Silas#2)
+    a2 @ 33: space.go(Silas#2, gallery)
+    # From the gallery window he sees himself at the head of the table.
+    a3 @ 34: toast(Silas#1)
+          seen by: Silas, Cressida, Hugo, Nell, Silas#2 secretly
+          Silas#2 concludes tower_works because a1 and a3
+          Silas#2 concludes not double because a3
+    # Five past eight. The second bell.
+    a4 @ 35: door(Cressida#2) then ring()
+          seen by: Cressida#2
+          seen by: every a where a != Cressida#2 as ring()
+          Cressida#2 wants alive(Silas#2)
+    a5 @ 37: space.go(Silas#2, library)
+    a6 @ 38: take_knife(Silas#2) because Silas#2 believes killer = Nell so that alive(Silas#2)
+    a7 @ 39: wait_for(Silas#2)
+    n1 @ 40: space.go(Nell, kitchen)
+    c1 @ 50: space.go(Cressida#2, gallery)
+    c2 @ 58: space.go(Cressida#2, library)
+    # Twenty-nine minutes past eight. A figure with a knife, behind the curtain.
+    c3 @ 59: strike(Cressida#2, Silas#2) because Cressida#2 believes killer = Nell so that alive(Silas#2)
+          seen by: Cressida#2 as strike(Cressida#2, Nell)    # in the dark she takes him for the maid
+    d2 @ 60: toast(Hugo)                 # half past eight: Lady Wray, at table, raises her glass
+    n2 @ 60: space.go(Nell, backstair)   # with the coals for the gallery fire
+    c4 @ 61: space.go(Cressida#2, backstair)
+    c5 @ 62: flee(Cressida#2)
+          seen by: Cressida#2, Nell secretly                 # from the turn of the stair
+    c6 @ 64: space.go(Cressida#2, gallery)
+    n3 @ 66: space.go(Nell, dining)
+    # Nine o'clock.
+    n4 @ 87: space.go(Nell, library)
+    b1 @ 90: find_body(Nell)
+          Silas concludes double because b1
+          Cressida concludes double because b1
+          Hugo concludes double because b1
+          Cressida#2 concludes not alive(Silas#2) because c3 and b1   # whom she struck
+    b2 @ 93: space.go(Silas, library) then space.go(Cressida, library) then space.go(Hugo, library)
+    b3 @ 94: examine(Hugo)               # the hand is bound in a lady's handkerchief
+    # The inquiry.
+    i1 @ 100: tell(Nell, Silas, c5)      # "I saw her ladyship on the back stair, with blood on her sleeve"
+          seen by: Nell, Silas, Cressida, Hugo
+          Silas concludes not honest(Nell) because i1 and d2
+          Cressida concludes not honest(Nell) because i1 and d2
+          Hugo concludes not honest(Nell) because i1 and d2
+          Silas concludes killer = Nell because b1 and i1
+          Cressida concludes killer = Nell because b1 and i1
+    # Ten o'clock: to his brother's face.
+    w1 @ 130: sign_will(Silas, Cressida) because Silas believes double
+    # Twenty past ten. He looks for how the maid's accomplice got in.
+    k1 @ 150: cut_hand(Silas)
+    k2 @ 151: bind(Cressida, Silas)
+    # Twenty to twelve, in the gallery. "Silas, the tower door is real."
+    m0 @ 240: space.go(Silas, gallery)
+    m1 @ 242: tell(Cressida#2, Silas#1, tower_works) because Cressida#2 believes tower_works so that alive(Silas#1)
+          Cressida#2 wants alive(Silas#1)
+    # Five to twelve. The same handkerchief, the same stain.
+    k3 @ 255: examine(Cressida)
+          Cressida concludes not double because k3 and k2
+          Cressida concludes tower_works because k3 and k2
+          Cressida wants alive(Silas#2)
+    m1b @ 256: space.go(Silas, tower)
+    m3 @ 262: space.go(Cressida, tower)
+    # Midnight, and five past.
+    m2 @ 270: door(Silas#1) then ring() because Silas believes tower_works and Silas believes killer = Nell
+          seen by: Silas#1
+          seen by: every a where a != Silas#1 as ring()
+    m4 @ 275: door(Cressida#1) then ring() because Cressida believes tower_works so that alive(Silas#2)
+          seen by: Cressida#1
+          seen by: every a where a != Cressida#1 as ring()
+    # Morning. One Cressida now.
+    o0 @ 700: space.go(Hugo, dining)
+    o0b @ 701: space.go(Nell, dining)
+    o0c @ 705: space.go(Cressida#2, dining)
+    o1 @ 720: tell(Cressida#2, Hugo, killer = Cressida#2)
+          seen by: Cressida#2, Hugo, Nell
+          Hugo concludes honest(Nell) because o1 and i1
+
+  invariant:
+    killer = Cressida#2
+
+  # Eight o'clock: the man in the gallery understands, and arms himself.
+  expect at a3:
+    Silas#2 believes tower_works
+    Silas#2 believes not double                    # given up: the double is himself
+    Silas#2 believes killer = Nell                 # brought back, and wrong
+    not (Silas#1 believes tower_works)
+  # Twenty-nine past eight: she thinks she has killed the maid.
+  expect at c3:
+    Cressida#2 believes not alive(Nell)
+    alive(Nell) and not alive(Silas#2)
+    Cressida#2 knows killer = Cressida#2
+  expect at c5:
+    Nell believes stained(Cressida#1)              # her ladyship, with blood on her sleeve
+    not stained(Cressida#1) and stained(Cressida#2)
+  # Nine o'clock.
+  expect at b1:
+    Cressida#2 believes alive(Nell)                # the maid's voice, crying out downstairs
+    Silas#1 believes double
+    not double
+  expect at i1:
+    Silas#1 believes not honest(Nell)              # everyone dined with Lady Wray at half past eight
+    Hugo believes not honest(Nell)
+    honest(Nell)
+    Silas#1 believes killer = Nell
+  # The will, signed by the man found dead an hour before.
+  expect at w1:
+    will_for = Cressida
+    Hugo knows will_for = Cressida
+  # The wound comes from the window broken in his own death; the bandage is the dead man's.
+  expect at k2:
+    bound(Silas#1) and kerchief_on_dead
+  # Twenty to twelve: told the truth by the wrong Cressida.
+  expect at m1:
+    Silas#1 believes tower_works
+    not (Cressida#1 believes tower_works)          # his wife won't, for a quarter of an hour
+  expect at k3:
+    Cressida#1 believes tower_works
+    Cressida#1 believes not double
+    Cressida#1 believes killer = Nell              # still wrong about who
+  # Midnight: he goes back still believing in the double, to catch the maid.
+  expect at m2:
+    Silas#1 believes double
+    Silas#1 believes killer = Nell
+    hurt(Silas#1) and bound(Silas#1)               # the dead man's hand
+  expect at o1:
+    Hugo knows killer = Cressida#2
+    Hugo believes honest(Nell)
+
+# The novel. Ken checks that each false trail really misleads, that the clue of
+# the handkerchief is shown before it is explained, and that the truth is never
+# ruled out before it is told.
+world Reading about Tale
+  agent Narrator sees all of Tale
+  agent Reader
+
+  timeline:
+    # 1. Two Bells: the quarrel, the soup, two bells, a toast.
+    ch1: tell(Narrator, Reader, q1) then tell(Narrator, Reader, d1) then tell(Narrator, Reader, a1 as seen by Hugo) then tell(Narrator, Reader, a4 as seen by Hugo) then tell(Narrator, Reader, d2)
+    # 2. The Dead Man: Sir Silas's face, and a hand bound in a lady's handkerchief.
+    ch2: tell(Narrator, Reader, b1) then tell(Narrator, Reader, b3)
+           Reader concludes double because b1
+    # 3. The Back Stair.
+    ch3: tell(Narrator, Reader, i1)
+           Reader concludes not honest(Nell) because i1 and d2
+           Reader concludes killer = Nell because b1 and i1
+    # 4. The Will and the Wound.
+    ch4: tell(Narrator, Reader, w1) then tell(Narrator, Reader, k1) then tell(Narrator, Reader, k2)
+    # 5. Midnight: his wife tells him the door is real; the handkerchief; two more bells.
+    ch5: tell(Narrator, Reader, m1 as seen by Silas#1) then tell(Narrator, Reader, k3) then tell(Narrator, Reader, m2) then tell(Narrator, Reader, m4)
+           Reader concludes not double because k3 and k2
+           Reader concludes tower_works because k3 and k2
+    # 6. The First Bell: the man in the gallery.
+    ch6: tell(Narrator, Reader, a1) then tell(Narrator, Reader, a3 as seen by Silas#2) then tell(Narrator, Reader, a6) then tell(Narrator, Reader, a7)
+    # 7. The Second Bell.
+    ch7: tell(Narrator, Reader, a4) then tell(Narrator, Reader, c3) then tell(Narrator, Reader, c5)
+           Reader concludes killer = Cressida#2 because c3
+           Reader concludes honest(Nell) because c5
+    # 8. The Wrong Cressida: who it was in the gallery at twenty to twelve.
+    ch8: tell(Narrator, Reader, m1) then tell(Narrator, Reader, o1)
+
+  expect at ch2:
+    Reader believes double                         # the first wrong answer
+  expect at ch3:
+    Reader believes killer = Nell                  # the second
+    Reader believes not honest(Nell)
+  expect at ch4:
+    possible for Reader: not double                # the handkerchief is on the table, for those who look
+  expect at ch5:
+    Reader believes tower_works
+    Reader believes not double
+    Reader believes killer = Nell                  # still
+  expect throughout ch1 .. ch6:
+    possible for Reader: killer = Cressida#2       # fair: nothing rules her out
+  expect at ch7:
+    Reader knows killer = Cressida#2
+    Reader believes honest(Nell)

@@ -1,0 +1,38 @@
+# expect-ok
+# A surprise whose precondition mixes something that can change with something
+# that can't: the changeable part is taken as an unseen change. And trust given
+# up is restored when the listener decides the teller was honest after all.
+agent Ann, Bob, Cy
+fact kept: bool = true
+fact empty: bool = false
+fact told: bool = false
+action take(x: Agent)
+  effect:  empty = true
+  seen by: x
+action search(x: Agent)
+  needs:   kept and empty
+  seen by: x
+action stumble(x: Agent)
+  seen by: everyone
+action apologise(x: Agent)
+  seen by: everyone
+action note(x: Agent)
+  effect:  told = true
+  seen by: x
+timeline:
+  start:
+    seen by: Bob, Cy
+    seen by: Ann hiding kept hiding honest(Bob)
+  e1: take(Cy)
+  e2: tell(Bob, Ann, kept)
+  e3: search(Ann)                        # needs kept (told) and empty (a surprise)
+  e4: stumble(Bob)
+        Ann concludes not honest(Bob) because e4     # she thinks he's drunk and lying
+  e5: apologise(Bob)
+        Ann concludes honest(Bob) because e5
+  e6: note(Bob)
+  e7: tell(Bob, Ann, told)
+expect at e3:
+  Ann knows empty
+expect at e7:
+  Ann believes told                      # trusted again

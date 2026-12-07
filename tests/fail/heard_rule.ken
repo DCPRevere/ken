@@ -1,0 +1,28 @@
+# expect-ok
+# A person who hears what a rule rings, without seeing what set it off, assumes it
+# happened out of sight rather than finding the bell impossible.
+agent Ann
+agent Bob
+agent Cat : logician
+type Place = hall | tower
+fact at(Agent): Place
+action door(x: Agent)
+  needs:   at(x) = tower
+  seen by: x
+  may happen unseen
+action ring()
+  seen by: everyone
+rule door_bell:
+  after door(x):
+    do ring()
+timeline:
+  start:
+    at(Ann) = hall
+    at(Cat) = hall
+    at(Bob) = tower
+    seen by: everyone hiding at(Bob)
+  e1: door(Bob)
+expect at e1:
+  Ann believes at(Bob) = tower
+  Cat knows at(Bob) = tower
+  Ann believes (Cat believes at(Bob) = tower)   # Cat heard it too

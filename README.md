@@ -75,6 +75,11 @@ Othello believes affair at e6, because of:
 | `ken timeline FILE [--html OUT]` | Each character's belief about each fact, step by step, with false beliefs marked. `--html` writes a page. |
 | `ken mind FILE AGENT [--at EVENT]` | What one character has in their head at each step: what they know, believe wrongly, are unsure of, suspect, want and conclude, what they think others believe, and what they saw. Without `--at` it shows the start, then only what changes. For writing a scene from that character's point of view. |
 
+| `ken limits FILE [AGENT] [--at EVENT]` | The fence around each character: at every step, what the story forces them to know, what they could work out (a scene may have them realise it, with a `concludes`), and what they cannot know (it needs a new event first), including what they can and can't know about others' beliefs. "On Tuesday Alice must know she met Bob, and cannot know he had met Mallory." `--about B` keeps only what they can know of B's mind; `--all` adds what was never in doubt. |
+| `ken reader FILE [--at CHAPTER]` | What the reader knows, chapter by chapter, when the story is told as its `telling:` gives it (each chapter through one character's eyes). Lists what the reader is **fooled** about (a twist to come), merely **unaware** of (a reveal to come) or can't yet tell; the reveals and twists, chapter by chapter; dramatic irony (the reader knows, characters are fooled); mysteries (characters know, the reader doesn't); and what is never revealed. |
+| `ken how FILE "…" [--by EVENT]` | One new event that would make it true at the end (or just before EVENT) without breaking anything else, or, failing that, the events that would do it and what each breaks. |
+| `ken weave FILE FILE… [--out OUT]` | Fits stories into one world: same names are the same characters, shared event labels are the stitches, and the timelines merge keeping each story's order. Reports clashes, then checks every story's expectations in the woven world. |
+
 Every command takes `--json` and then prints one JSON object on stdout (errors too, as `{"error": …}`), for agents. `check`, `mind` and `timeline` give structured fields; the others wrap their text as `{"text": …}`.
 
 ```
@@ -85,6 +90,14 @@ $ ken mind examples/sally_anne.ken Sally
 ```
 
 Editor support for Vim and Neovim (highlighting, and `:make` errors in the quickfix list) is in [`editors/`](editors/README.md). To draft a model from prose, `scripts/ken-draft STORY.txt OUT.ken` asks Claude Code for a first draft, then feeds Ken's errors back until it checks (it needs the `claude` CLI). The instructions it sends are in [`docs/drafting-guide.md`](docs/drafting-guide.md).
+
+## Writing tools
+
+| Command | Does |
+|---|---|
+| `ken init [FILE]` | Starts a story (default `story.ken`): three people, a key, a lie, a telling, and expectations that hold. |
+| `ken fmt FILE… [--check]` | Tidies layout: trailing spaces, blank lines, commas, the columns of `needs:`/`effect:`/`seen by:`, comments clear of code. Never changes meaning: if the result wouldn't lex to the same tokens, nothing is written. `--check` only reports. |
+| `ken watch [COMMAND] FILE [args]` | Runs a command (default `check`) and again on every save of the story or a library it uses. `ken watch limits story.ken Ann`. |
 
 ## What the checker catches
 
@@ -115,15 +128,25 @@ When a belief's source changes, the checker retracts it and everything resting o
 | `examples/defender.ken` | A misread event, a retraction cascade, a misled reader and a fair twist |
 | `examples/the_box.ken` | Primer-style overwritten time travel; doubles; memory drift |
 | `examples/bootstrap.ken` | A fixed time loop flagged as a bootstrap paradox |
+| `examples/expanse.ken` | *The Expanse*, all nine novels in one world: who sent the stealth ships, the cube Holden carries but can't read, Julie's secret, Errinwright's treachery, Naomi's son, and what killed the builders. Try `ken limits examples/expanse.ken Holden`. |
+| `examples/ice_and_fire.ken` | *A Song of Ice and Fire*, the five published novels in one world: Jon's mother, the Lannister children, who killed Jon Arryn, the catspaw's dagger, Renly's shadow, the Red and Purple Weddings, Stoneheart, and the false Arya. Try `ken limits examples/ice_and_fire.ken Sansa` and `ken reader examples/ice_and_fire.ken` (told through its point-of-view chapters). |
+| `examples/pale_moonlight.ken` | *Star Trek: Deep Space Nine*, "In the Pale Moonlight": a forged recording spotted, the senator killed, the forgery made to look like the Dominion's, and Rome at war on a lie. Garak's confession leaves Sisko, alone at his log, knowing what the Romulans never will. Told as Sisko's log entries: try `ken reader examples/pale_moonlight.ken`. |
+| `examples/two_bells.ken` | Two travellers in one closed loop: the victim attends his own inquest, his killer dined with him while he died, and each traveller's knowledge comes from the other |
+| `examples/true_account.ken` | A first-person narrator who never lies, confesses to a murder he didn't commit; a logician solves it from the dog that didn't bark |
+| `examples/second_hand.ken` | An original mystery in a closed time loop: the detective is the witness she calls a liar, the innocent man's alibi and the killer's |
 | `examples/othello.ken` | A lie and a planted clue; trust lost, and everything the liar said withdrawn |
 | `examples/much_ado.ken` | A staged misperception, a faked death, eavesdropping, and testimony set aside |
 | `examples/oedipus.ken` | Dramatic irony: the audience knows from the start; a prophet disbelieved |
 | `examples/joseph.ken` | A misleading coat, a disguise, a dream fulfilled that only one man knows of |
 | `examples/rashomon.ken` | Four contradictory witnesses: who must be lying, and what the listener can tell |
 | `examples/the_mill.ken` | A locked-room theft: a logician allows for what happened while he was out; times and distances; a lie that doesn't land |
+| `examples/low_water.ken` | An original murder mystery, plotted with Ken: three false trails, a lie with a true core, a clue that is a slip of knowledge, and a will half-heard through a chimney. The finished story is `examples/low_water.md` |
 | `examples/master_and_commander.ken` | Ruses at sea: the French watch the lights (a raft keeps them lit), a disguise decides what they see, and mistaken identity (the "surgeon" is the captain) |
 
-`tests/fail/` holds stories with deliberate holes, each naming the error it should produce. Run everything with `cargo test`.
+`tests/fail/` holds stories with deliberate holes, each naming the error it should produce.
+
+- `cargo test --release`: the fast set, under a second once built. Run it all the time.
+- `cargo test --release -- --ignored`: the slow set (about 20 s): the heaviest examples (`SLOW` in `tests/examples.rs`), the two engines compared at larger sizes, and every story checked again with the replay cache off (`KEN_NOCACHE=1`), to show the cache changes nothing.
 
 ## Libraries
 
@@ -174,11 +197,20 @@ The language specification is in [`docs/spec.md`](docs/spec.md) and the design h
 - `φ at e`, `A saw e`, `A wants φ` and `A suspects φ` are evaluated at the top level; inside another agent's beliefs they are an error.
 - People (not logicians) assume nothing changed unless they see otherwise; when surprised, they assume a change they didn't see. Logicians assume nothing happened that they didn't see, except actions marked `may happen unseen`.
 - Characters don't reason about travel time; only the checker does.
-- Within a world, telling someone about a past event updates their memory of that event (used for sources and retraction), not their beliefs about facts. Add a conclusion to change their beliefs.
+- Within a world, telling someone about a past event gives them that view of it, and they take on its plain effects (those whose values don't depend on other facts): told that Tobias crossed the terrace, they believe he was on the terrace. Effects that depend on other facts need a conclusion.
+- A reader learns a tale's facts from what its events do, not from what its characters say: a chapter of dialogue changes nothing for the reader. So `possible for Reader:` checks only what events have shown.
+- Testimony can't yet be about the past (`tell(x, y, φ at e)`); record the fact at the moment instead.
+- When someone announces a conclusion they drew privately, listeners don't come to believe that the speaker knows it, so it never becomes common knowledge.
+- An appearance (`seen by: … as …` on an action) is judged from the state before the step, so a disguise put on in the same step doesn't count yet. Put it in an earlier step.
 - Each `as`/`hiding`/`secretly` applies to the observer just before it, or to a bracketed group `(A, B)`. Ken warns when a list looks like it meant otherwise.
 - Ken checks that a reason or a conclusion's sources were available to the character, not that they are good reasons or good evidence. That is the character's psychology, and the author's call.
 - Others don't learn what a watcher saw. Observers named in an appearance take it at face value.
+- An appearance line can add observers as well as change what they see: `seen by: every a where disguised(x) as …` reaches everyone the condition allows, not just those who saw the action already. Put the location in the condition.
 - Agents who saw nothing at `start` consider every value of every hidden fact possible, which can be slow. Give every agent a view of `start`.
 - Revision follows fixed rules (recency, then own conclusions over testimony), not a full theory of belief change. There are no probabilities or degrees of belief beyond `suspects`, and no limits on attention.
 - `ken why` and `ken timeline` use the explicit engine. `ken suggest` tries at most 400 single-event insertions.
-- A time traveller brings beliefs about facts that never change, plus memories of events.
+- A time traveller remembers what their earlier self saw, up to the first event they take part in, and brings back what their earlier self believed about facts that never change. Those beliefs were conclusions, so the traveller can give them up like any other.
+- The bootstrap check asks whether the traveller's earlier self would still have held a belief without the traveller's actions. It doesn't follow loops where the traveller's presence only shaped the evidence.
+- A first-person narrator (`agent Narrator is Tale.Julian at e9`) can tell what Julian saw, or someone else's view of it that Julian knows about, and state plain facts he believes about the tale (`killer = Julian`, joined by `and`). Changeable facts would need `at`, which testimony doesn't support yet.
+- A person who sees an action a rule triggered, without seeing what triggered it, can break instead of assuming an unseen change.
+- Fixed loops run the world several times. `examples/second_hand.ken` (7 people, a traveller, travel times and a reader) takes about a minute.

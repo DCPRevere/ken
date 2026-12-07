@@ -1,0 +1,177 @@
+# A True Account: an original mystery, narrated by a murderer who didn't do it.
+#
+# Pike Hall, 1926. Sir Roland Pike's secretary, Julian Ashe, writes an account
+# of the night his employer died. Every word of it is true; Ken checks that he
+# never states anything he doesn't believe. He leaves out one thing: at half
+# past nine, taking in the letters, he put cyanide in the brandy.
+#
+# What he never knew: at a quarter past ten, Roland's daughter Celia, on the
+# doctor's orders, poured the brandy into the aspidistra and filled the
+# decanter with cold tea. Roland drank the tea. At twenty to eleven, while the
+# household played bridge, someone came into the study and struck him down
+# from behind the high-backed chair. Julian found him at eleven, saw the empty
+# glass, and believed he had killed him. His last chapter confesses it.
+#
+# Inspector Hale, an exact reasoner, writes the postscript. The dog did not
+# bark, so whoever came in was known to it. Only the nephew Barnaby was not
+# at the bridge table, and he had sworn he never set foot in the house before
+# that evening. So he had been in it before: hidden in the attic for a week,
+# feeding the dog.
+#
+# The reader suspects the daughter (she was seen with the decanter), then
+# believes the narrator's confession, and only then learns the truth.
+
+world Tale
+  agent Roland                           # Sir Roland Pike
+  agent Julian                           # his secretary, who narrates
+  agent Celia                            # his daughter
+  agent Crouch                           # the butler
+  agent Barnaby                          # his nephew, "just back from Kenya"
+  agent Hale : logician                  # Inspector Hale, a house guest
+
+  fact killer: Agent in Julian, Celia, Crouch, Barnaby     # who caused his death
+  fact poisoner: Agent in Julian, Celia, Crouch, Barnaby   # who meant to
+  fact dog_knows(Agent): bool = true     # Rufus barks at strangers in the study
+  fact dosed: bool = false               # cyanide in the decanter
+  fact plant_dead: bool = false          # the aspidistra by the window
+  fact drank: bool = false
+  fact alive(Agent): bool = true
+  fact at_bridge(Agent): bool = false
+  fact bridge_on: bool = false
+  fact struck: bool = false
+  fact during_bridge: bool = false       # the study clock, smashed at twenty to eleven
+
+  action visit(x: Agent, y: Agent)       # with the evening letters
+    seen by: x, y
+  action dose(x: Agent)
+    needs:   poisoner = x
+    effect:  dosed = true
+    seen by: x
+  action carry_decanter(x: Agent)
+    seen by: x
+  action water_plant(x: Agent)           # brandy into the aspidistra, cold tea into the decanter
+    effect:  plant_dead = dosed, dosed = false
+    seen by: x
+  action drink(x: Agent)
+    effect:  drank = true
+    seen by: x
+  action play_bridge(a: Agent, b: Agent, c: Agent, d: Agent)
+    effect:  at_bridge(a) = true, at_bridge(b) = true, at_bridge(c) = true, at_bridge(d) = true, bridge_on = true
+    seen by: a, b, c, d
+  action strike(x: Agent)                # from behind the chair
+    needs:   killer = x and alive(Roland) and not at_bridge(x)
+    effect:  alive(Roland) = false, struck = true, during_bridge = bridge_on
+    seen by: x
+    may happen unseen
+  action bark(x: Agent)                  # Rufus, at a stranger
+    seen by: everyone
+  action find_body(x: Agent)             # slumped in the high-backed chair
+    needs:   not alive(Roland)
+    seen by: everyone
+  action see_glass(x: Agent)             # empty
+    needs:   drank
+    seen by: x
+  action examine(x: Agent)               # the wound under the hair, the smashed clock
+    needs:   struck and during_bridge
+    seen by: x
+  action write(x: Agent)                 # the manuscript
+    seen by: x
+
+  rule watchdog:
+    after strike(x):
+      when not dog_knows(x):
+        do bark(x)
+
+  timeline:
+    start:
+      killer = Barnaby
+      poisoner = Julian
+      dog_knows(Barnaby) = true          # a week in the attic, and scraps for the dog
+      honest(Barnaby) = false
+      seen by: Barnaby hiding poisoner
+      seen by: Julian hiding killer hiding dog_knows(Barnaby) hiding honest(Barnaby)
+      seen by: (Roland, Celia, Crouch, Hale) hiding killer hiding poisoner hiding dog_knows(Barnaby) hiding honest(Barnaby)
+
+    # Dinner. Barnaby: "I never set eyes on this house before tonight."
+    e1: tell(Barnaby, Julian, not dog_knows(Barnaby))
+          seen by: everyone
+    # Half past nine: the letters, and the cyanide.
+    e2: visit(Julian, Roland) then dose(Julian)
+          seen by: Julian
+          seen by: Roland as visit(Julian, Roland)
+    # A quarter past ten: Julian, on the stair, sees Celia carry the decanter away.
+    e3: carry_decanter(Celia) then water_plant(Celia)
+          seen by: Celia
+          seen by: Julian as carry_decanter(Celia)
+    e4: drink(Roland)                    # cold tea
+    # Half past ten: bridge in the drawing room.
+    e5: play_bridge(Julian, Celia, Crouch, Hale)
+    # Twenty to eleven. Rufus does not bark.
+    e6: strike(Barnaby)
+    # Eleven: Julian goes in to say goodnight.
+    e7: find_body(Julian) then see_glass(Julian)
+          seen by: Julian
+          seen by: (Celia, Crouch, Barnaby, Hale) as find_body(Julian)   # only he looks at the glass
+          Julian concludes killer = Julian because e7 and Julian believes dosed
+    e8: examine(Hale)                    # he keeps what he finds to himself
+    # The next morning Julian writes his account.
+    e9: write(Julian)
+    e10: announce(Hale, killer = Barnaby)
+    e11: tell(Celia, Julian, e3)         # "I poured Father's brandy into the aspidistra"
+          seen by: Celia, Julian, Hale
+          Julian concludes killer = Barnaby because e10 and e11
+
+  invariant:
+    killer = Barnaby
+
+  expect at e3:
+    Julian believes dosed                    # he never knew
+    not dosed
+  expect at e7:
+    Julian believes killer = Julian          # sure he did it
+    Julian knows poisoner = Julian
+    not (Julian believes struck)
+    not (Julian believes dog_knows(Barnaby)) # Barnaby's lie
+  expect at e8:
+    Hale knows struck
+    Hale knows killer = Barnaby              # nobody else was away from the table
+    Hale knows dog_knows(Barnaby)            # the dog that didn't bark
+    not (Hale knows poisoner = Julian)       # the poisoning he never learns
+  expect at e11:
+    Julian knows killer = Barnaby
+    Julian knows not dosed
+    Julian knows poisoner = Julian           # and he knows what he meant to do
+
+# The book: Julian's manuscript, then the Inspector's postscript.
+world Account about Tale
+  agent Narrator is Tale.Julian at e9    # Julian, writing the morning after
+  agent Inspector is Tale.Hale at end    # Hale, adding the postscript
+  agent Reader
+
+  timeline:
+    # I. "Mr Barnaby Pike had never been to the Hall before."
+    ch1: tell(Narrator, Reader, e1)
+    # II. "At half past nine I took Sir Roland his letters."
+    ch2: tell(Narrator, Reader, e2 as seen by Roland)
+    # III. "From the stair I saw Miss Pike carry the decanter out of the study."
+    ch3: tell(Narrator, Reader, e3)
+    # IV. Bridge, and the body.
+    ch4: tell(Narrator, Reader, e5) then tell(Narrator, Reader, e7)
+           Reader concludes killer = Celia because e3 and e7
+    # V. "It was I who killed him."
+    ch5: tell(Narrator, Reader, killer = Julian)
+           Reader concludes killer = Julian because ch5
+    # Postscript, by Inspector Hale.
+    ps: tell(Inspector, Reader, e8) then tell(Inspector, Reader, e10) then tell(Inspector, Reader, e11)
+           Reader concludes killer = Barnaby because e8 and e10
+
+  expect at ch4:
+    Reader believes killer = Celia           # the first wrong answer
+  expect at ch5:
+    Reader believes killer = Julian          # the narrator's confession, honest and false
+  expect throughout ch1 .. ch4:
+    possible for Reader: killer = Barnaby    # fair: nothing shown rules him out
+  expect at ch5:
+    not (possible for Reader: killer = Barnaby)   # until the narrator, honestly, does
+  expect at ps:
+    Reader knows killer = Barnaby

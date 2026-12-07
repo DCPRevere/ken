@@ -64,7 +64,8 @@ impl<'a> Hub for Checker<'a> {
                 dis.insert(c.key.clone());
             }
         }
-        let r = Runner::new(self.prog, world, self, run.seg_beliefs.clone(), None);
+        let r = Runner::new(self.prog, world, self, run.seg_beliefs.clone(), None)
+            .with_revision(&run.revision.without_conclusions_of(agent));
         let m = Rc::new(r.simulate(step, &dis, true)?);
         self.ded_cache
             .borrow_mut()
@@ -365,9 +366,17 @@ impl<'a> Checker<'a> {
                         other => Some(other.clone()),
                     })
                     .collect();
-                if let Some(args) = args {
+                // a value naming an agent names the same person in the target world
+                let v = match v0 {
+                    Value::Agent(_, i) => t
+                        .agent_names
+                        .get(&o.agents[*i as usize].name)
+                        .map(|j| Value::Agent(tw as u16, *j)),
+                    other => Some(other.clone()),
+                };
+                if let (Some(args), Some(v)) = (args, v) {
                     if let Some(ts) = t.slot_of.get(&(sl.fact.clone(), args)) {
-                        out.push((*ts, v0.clone()));
+                        out.push((*ts, v));
                     }
                 }
             }
@@ -381,14 +390,25 @@ impl<'a> Checker<'a> {
         let prog = self.prog;
         let w = &prog.worlds[wid];
         // grounded knowledge: run with the travellers' own actions suppressed
+        // Other travellers carry only what is grounded so far, and pass on only what
+        // they believe; repeat until nothing new is grounded, so that two travellers
+        // who each learn something only from the other are caught.
         let mut grounded: HashMap<u32, Vec<(usize, Value)>> = HashMap::new();
-        for s in w.segments.iter().filter(|s| s.origin_world == wid) {
-            let r = Runner::new(prog, wid, self, HashMap::new(), Some(s.agent));
-            let run = r.run();
-            let b = self
-                .project(&run, wid, &s.origin_agent, &s.at, wid)
-                .unwrap_or_default();
-            grounded.insert(s.agent, b);
+        for _ in 0..8 {
+            let mut next: HashMap<u32, Vec<(usize, Value)>> = HashMap::new();
+            for s in w.segments.iter().filter(|s| s.origin_world == wid) {
+                let r = Runner::new(prog, wid, self, grounded.clone(), Some(s.agent));
+                let run = r.run();
+                let b = self
+                    .project(&run, wid, &s.origin_agent, &s.at, wid)
+                    .unwrap_or_default();
+                next.insert(s.agent, b);
+            }
+            let settled = next == grounded;
+            grounded = next;
+            if settled || w.segments.iter().filter(|s| s.origin_world == wid).count() < 2 {
+                break;
+            }
         }
         let mut beliefs = grounded.clone();
         let mut last: Option<Run> = None;
@@ -499,6 +519,7 @@ impl<'a> Checker<'a> {
                 .filter(|(_, v)| v.step > from_ix)
                 .collect();
             mems.sort_by_key(|(_, v)| v.step);
+            let mut gone: Vec<String> = vec![];
             for (label, v) in mems {
                 let mapped: Vec<ActionInst> = v
                     .actions
@@ -524,24 +545,28 @@ impl<'a> Checker<'a> {
                     .iter()
                     .any(|sn| crate::engine::contains(&sn.actual, &mapped));
                 if !happens {
-                    diags.push(Diag {
-                        level: Level::Warning,
-                        line: s.span.line,
-                        world: w.name.clone(),
-                        at: None,
-                        msg: format!(
-                            "memory drift: {} remembers `{}` ({}.{}), which never happens in {}",
-                            w.agents[s.agent as usize].name,
-                            prog.show_actions(&v.actions),
-                            o.name,
-                            label,
-                            w.name
-                        ),
-                    });
+                    gone.push(format!("`{}` ({}.{})", prog.show_actions(&v.actions), o.name, label));
                 }
+            }
+            if !gone.is_empty() {
+                diags.push(Diag {
+                    level: Level::Warning,
+                    line: s.span.line,
+                    world: w.name.clone(),
+                    at: None,
+                    msg: format!(
+                        "memory drift: {} remembers {} that never happen{} in {}: {}",
+                        w.agents[s.agent as usize].name,
+                        if gone.len() == 1 { "an event".to_string() } else { format!("{} events", gone.len()) },
+                        if gone.len() == 1 { "s" } else { "" },
+                        w.name,
+                        gone.join(", ")
+                    ),
+                });
             }
         }
     }
+
 
     fn expect(
         &self,
@@ -740,7 +765,7 @@ impl<'a> Checker<'a> {
         for st in &w.steps[1..] {
             let m = crate::kripke::Model {
                 vals: vec![cur.clone().into()],
-                rel: vec![vec![vec![0]]; na],
+                rel: vec![vec![std::rc::Rc::from([0u32].as_slice())]; na],
                 actual: 0,
             };
             let mut acts = vec![];
@@ -927,6 +952,39 @@ impl<'a> Checker<'a> {
             depth: Default::default(),
         };
         ev.strict_truth(snap.model.actual, &vec![], f)
+    }
+
+    /// For one agent, at every step: the model a logician would have who saw and
+    /// trusted what the agent did, without the agent's own conclusions (what
+    /// `deducible by` uses). Replays the world once per distinct set of conclusions
+    /// set aside, rather than once per step.
+    pub fn deducible_models(&self, wid: usize, agent: u32) -> R<Vec<Rc<Model>>> {
+        let run = self.run_of(wid).ok_or("world not checked yet")?;
+        let mut out: Vec<Option<Rc<Model>>> = vec![None; run.snaps.len()];
+        let mut groups: Vec<(HashSet<CKey>, Vec<usize>)> = vec![];
+        for (t, sn) in run.snaps.iter().enumerate() {
+            let mut dis: HashSet<CKey> = (*sn.disabled).clone();
+            for c in &run.conclusions {
+                if c.agent == agent {
+                    dis.insert(c.key.clone());
+                }
+            }
+            match groups.iter_mut().find(|(d, _)| *d == dis) {
+                Some((_, ts)) => ts.push(t),
+                None => groups.push((dis, vec![t])),
+            }
+        }
+        for (dis, ts) in groups {
+            let r = Runner::new(self.prog, wid, self, run.seg_beliefs.clone(), None)
+                .with_revision(&run.revision.without_conclusions_of(agent));
+            let ms = r.simulate_all(&dis)?;
+            for t in ts {
+                let m = Rc::new(ms.get(t).cloned().ok_or("step not reached")?);
+                self.ded_cache.borrow_mut().insert((wid, t, agent), m.clone());
+                out[t] = Some(m);
+            }
+        }
+        Ok(out.into_iter().map(|m| m.unwrap()).collect())
     }
 
     pub fn run_of(&self, wid: usize) -> Option<Rc<Run>> {

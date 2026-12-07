@@ -151,7 +151,7 @@ impl Loader {
                 Decl::Type { .. } | Decl::Fact { .. } | Decl::Action { .. } | Decl::Rule { .. } | Decl::Expect(_) => own.push(d),
                 Decl::Agent { span, .. } | Decl::Segment { span, .. } => return Err(format!("{}:{}: a library can't declare agents; the model that uses it does", id, span.line)),
                 Decl::World { span, .. } => return Err(format!("{}:{}: a library can't declare worlds", id, span.line)),
-                Decl::Timeline(_) => return Err(format!("{}: a library can't have a timeline", id)),
+                Decl::Timeline(_) | Decl::Telling(_) => return Err(format!("{}: a library can't have a timeline", id)),
                 Decl::Given(_) | Decl::TimeTravel(..) | Decl::AllowBootstrap | Decl::Used { .. } => return Err(format!("{}: a library can only declare types, facts, actions, rules and invariants", id)),
             }
         }
@@ -329,7 +329,7 @@ impl Renamer {
                 domain: domain.as_ref().map(|vs| vs.iter().map(|e| self.expr(e, &none)).collect()),
                 span: self.span(*span),
             },
-            Decl::Action { name, params, needs, effects, seen_by, unseen, span } => {
+            Decl::Action { name, params, needs, effects, seen_by, seen_lines, unseen, span } => {
                 let bound: Vec<String> = params.iter().map(|(p, _)| p.clone()).collect();
                 Decl::Action {
                     name: self.name(name, &none),
@@ -337,6 +337,7 @@ impl Renamer {
                     needs: needs.iter().map(|e| self.expr(e, &bound)).collect(),
                     effects: effects.iter().map(|a| self.assign(a, &bound)).collect(),
                     seen_by: seen_by.as_ref().map(|s| self.seen(s, &bound)),
+                    seen_lines: seen_lines.clone(),
                     unseen: *unseen,
                     span: self.span(*span),
                 }

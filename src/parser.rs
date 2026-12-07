@@ -303,8 +303,13 @@ impl<'a> Parser<'a> {
                     } else {
                         (None, first)
                     };
-                    self.expect_kw("at")?;
-                    let at = self.time_ref()?;
+                    // `agent Narrator is Tale.Sheppard` means at the tale's end
+                    let at = if self.is_kw_at(0, "at") {
+                        self.expect_kw("at")?;
+                        self.time_ref()?
+                    } else {
+                        TimeRef::End
+                    };
                     self.newline()?;
                     return Ok(Decl::Segment { name, origin_world, origin, at, span: self.span_from(start, line) });
                 }
@@ -425,6 +430,7 @@ impl<'a> Parser<'a> {
                 let mut needs = Vec::new();
                 let mut effects = Vec::new();
                 let mut seen_by = None;
+                let mut seen_lines = vec![];
                 let mut unseen = false;
                 if matches!(self.peek(), Tok::Indent) {
                     let clauses = self.block(|p| p.action_clause())?;
@@ -436,6 +442,7 @@ impl<'a> Parser<'a> {
                             // then `seen by: every a where … as …`
                             ActionClause::SeenBy(s) => {
                                 let mut all: Vec<SeenItem> = seen_by.take().unwrap_or_default();
+                                seen_lines.push(s.len());
                                 all.extend(s);
                                 seen_by = Some(all)
                             }
@@ -443,7 +450,7 @@ impl<'a> Parser<'a> {
                         }
                     }
                 }
-                Ok(Decl::Action { name, params, needs, effects, seen_by, unseen, span: self.span_from(start, line) })
+                Ok(Decl::Action { name, params, needs, effects, seen_by, seen_lines, unseen, span: self.span_from(start, line) })
             }
             "private" | "rule" => {
                 let private = self.eat_kw("private");
@@ -502,6 +509,13 @@ impl<'a> Parser<'a> {
                 self.newline()?;
                 let evs = self.block(|p| p.event_decl())?;
                 Ok(Decl::Timeline(evs))
+            }
+            "telling" if matches!(self.peek_at(1), Tok::Sym(":")) => {
+                self.advance();
+                self.expect_sym(":")?;
+                self.newline()?;
+                let chs = self.block(|p| p.chapter())?;
+                Ok(Decl::Telling(chs))
             }
             "expect" => {
                 self.advance();
@@ -781,6 +795,47 @@ impl<'a> Parser<'a> {
             return Ok(self.mk(ExprKind::SeenAs { event: e, by }, start, line));
         }
         Ok(e)
+    }
+
+    /// `ch3 (Bran): g1, g2, night(2)`
+    fn chapter(&mut self) -> PResult<Chapter> {
+        let start = self.start();
+        let line = self.line();
+        let label = self.label()?;
+        let pov = if self.eat_sym("(") {
+            let a = self.ident()?;
+            self.expect_sym(")")?;
+            Some(a)
+        } else {
+            None
+        };
+        self.expect_sym(":")?;
+        let mut events = vec![];
+        loop {
+            let mut l = self.label()?;
+            if self.eat_sym("(") {
+                let mut args = vec![];
+                loop {
+                    args.push(self.label()?);
+                    if !self.eat_sym(",") {
+                        break;
+                    }
+                }
+                self.expect_sym(")")?;
+                l = format!("{}({})", l, args.join(", "));
+            }
+            events.push(l);
+            if !self.eat_sym(",") {
+                break;
+            }
+        }
+        self.newline()?;
+        Ok(Chapter {
+            label,
+            pov,
+            events,
+            span: self.span_from(start, line),
+        })
     }
 
     fn event_decl(&mut self) -> PResult<EventDecl> {
